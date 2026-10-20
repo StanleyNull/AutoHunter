@@ -409,25 +409,29 @@ async def _compute_stats(session: AsyncSession, task_id: str) -> TaskStats:
             Target.task_id == task_id, Target.host != "",
         )
     )).scalar() or 0
-    open_hosts = {
-        h for (h,) in (await session.execute(
-            select(Target.host).where(
-                Target.task_id == task_id,
-                Target.host != "",
-                Target.status.in_(_OPEN_STATUSES),
-            ).distinct()
-        )).all() if h
-    }
-    finished_hosts = {
-        h for (h,) in (await session.execute(
-            select(Target.host).where(
-                Target.task_id == task_id,
-                Target.host != "",
-                Target.status.in_(_FINISHED_STATUSES),
-            ).distinct()
-        )).all() if h
-    }
-    stats.hosts_checked = len(finished_hosts - open_hosts)
+    # 已检查主机 = 有完成记录、且当前没有在队列/扫描中的主机。
+    # 在 SQL 里做差集，不要把几万个 host 拉进进程；看板每 2.5 秒会打一次这个统计。
+    finished_hosts = (
+        select(Target.host)
+        .where(
+            Target.task_id == task_id,
+            Target.host != "",
+            Target.status.in_(_FINISHED_STATUSES),
+        )
+        .distinct()
+    )
+    open_hosts = (
+        select(Target.host)
+        .where(
+            Target.task_id == task_id,
+            Target.host != "",
+            Target.status.in_(_OPEN_STATUSES),
+        )
+        .distinct()
+    )
+    stats.hosts_checked = (await session.execute(
+        select(func.count()).select_from(finished_hosts.except_(open_hosts).subquery())
+    )).scalar() or 0
     stats.checked = (stats.done or 0) + (stats.dead or 0)
     return stats
 

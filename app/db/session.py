@@ -28,6 +28,15 @@ engine = create_async_engine(
 )
 SessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
+# 页面请求不跟 worker 抢同一组连接。主池被占满时，任务接口会干等到超时，看板停在骨架屏。
+api_engine = create_async_engine(
+    DATABASE_URL, echo=False, future=True,
+    pool_size=2,
+    max_overflow=2,
+    pool_timeout=10,
+)
+ApiSessionLocal = async_sessionmaker(api_engine, class_=AsyncSession, expire_on_commit=False)
+
 # 每条物理连接建立时统一设置 PRAGMA（init_db 的一次性 PRAGMA 只作用于建库那条连接，
 # aiosqlite 连接池里后续每条新连接都需要重新设，否则 busy_timeout 默认为 0、
 # 一遇写锁立刻 SQLITE_BUSY）。24x7 下 orchestrator 写事件 + N 个 heartbeat +
@@ -56,6 +65,9 @@ def _set_sqlite_pragma(dbapi_connection, _connection_record):
         cursor.fetchone()
     finally:
         cursor.close()
+
+
+event.listen(api_engine.sync_engine, "connect", _set_sqlite_pragma)
 
 
 # 轻量自动迁移：新增列时无需删库（demo 友好）
@@ -277,7 +289,7 @@ async def _auto_migrate(conn) -> None:
 
 
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
-    async with SessionLocal() as session:
+    async with ApiSessionLocal() as session:
         yield session
 
 
