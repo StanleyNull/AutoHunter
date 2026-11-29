@@ -98,8 +98,8 @@ async function loadTask() {
 }
 async function loadQueue() {
   const id = props.id;
-  // enrich:0 —— 列表不显示归属证明，跳过 DNS + ip138 解析（有 0.45s 限流，27 行要 20s 以上）
-  const rows = await api.reviewQueue(id, undefined, { enrich: 0 });
+  // slim=1 —— 列表行只渲染标题/URL/时间/分数/理由，跳过正文类重字段（占载荷九成）与归属解析
+  const rows = await api.reviewQueue(id, undefined, { slim: 1 });
   if (id === props.id) queue.value = rows.map(withSearchCache);
 }
 async function loadSubmit(opts = {}) {
@@ -110,6 +110,7 @@ async function loadSubmit(opts = {}) {
   try {
     const res = await api.submitList(id, submittedFilter.value, undefined, {
       compact: true,
+      slim: 1,
       limit: SUBMIT_PAGE_SIZE,
       offset,
     });
@@ -129,7 +130,7 @@ async function loadKillsweeps() {
 }
 async function loadRejected() {
   const id = props.id;
-  const rows = await api.rejectedList(id, undefined, { enrich: 0 });
+  const rows = await api.rejectedList(id, undefined, { slim: 1 });
   if (id === props.id) rejectedItems.value = rows.map(withSearchCache);
 }
 async function loadArchived(opts = {}) {
@@ -139,6 +140,7 @@ async function loadArchived(opts = {}) {
   archivedLoading.value = true;
   try {
     const res = await api.archivedList(id, undefined, {
+      slim: 1,
       limit: ARCHIVED_PAGE_SIZE,
       offset,
     });

@@ -95,7 +95,7 @@ def _matches_query(data: dict, q: str | None) -> bool:
     return needle in haystack
 
 
-async def _paginated_finding_list(session, q, search, compact, limit, offset, *, post=None, enrich=True):
+async def _paginated_finding_list(session, q, search, compact, limit, offset, *, post=None, enrich=True, slim=False):
     """统一列表：compact + 分页 + 全文搜索（与 submit_list/archived_list 同款语义）。
 
     默认（limit=0、compact=False）保持向后兼容：返回裸 list、全字段。量大时可传
@@ -108,7 +108,7 @@ async def _paginated_finding_list(session, q, search, compact, limit, offset, *,
     rows = (await session.execute(q)).all()
 
     def _mk(f, r):
-        d = _finding_dict(f, r, compact=compact)
+        d = _finding_dict(f, r, compact=compact, slim=slim)
         if post:
             post(f, r, d)
         return d
@@ -123,16 +123,18 @@ async def _paginated_finding_list(session, q, search, compact, limit, offset, *,
     # 详情/导出才需要，因此由调用方按需开启。
     if limit:
         page = out[:limit]
-        if not compact and enrich:
+        if not compact and not slim and enrich:
             await _enrich_findings_owner(page)
         return {"items": page, "has_more": len(out) > limit, "limit": limit, "offset": offset}
-    if not compact and enrich:
+    if not compact and not slim and enrich:
         await _enrich_findings_owner(out)
     return out
 
 
-def _finding_dict(f: Finding, r: Review | None, *, compact: bool = False) -> dict:
+def _finding_dict(f: Finding, r: Review | None, *, compact: bool = False, slim: bool = False) -> dict:
     user_edits = r.user_edits or {} if r else {}
+    # thin：正文/理由类长文本一律不发（compact 与 slim 都适用）
+    thin = compact or slim
     item = {
         "id": f.id,
         "task_id": f.task_id,
@@ -153,25 +155,31 @@ def _finding_dict(f: Finding, r: Review | None, *, compact: bool = False) -> dic
             "score": r.score,
             "in_scope": r.in_scope,
             "is_duplicate": r.is_duplicate,
-            "ignore_reasons": [] if compact else r.ignore_reasons,
-            "downgrade_reasons": [] if compact else r.downgrade_reasons,
+            "ignore_reasons": [] if thin else r.ignore_reasons,
+            "downgrade_reasons": [] if thin else r.downgrade_reasons,
             "reproduced": r.reproduced,
-            "reviewer_notes": "" if compact else r.reviewer_notes,
-            "deepen_directive": "" if compact else r.deepen_directive,
+            "reviewer_notes": "" if thin else r.reviewer_notes,
+            "deepen_directive": "" if thin else r.deepen_directive,
             "user_status": r.user_status,
             "user_severity": r.user_severity,
-            "user_notes": "" if compact else r.user_notes,
+            "user_notes": "" if thin else r.user_notes,
             "user_edits": (
                 {"title": user_edits["title"]}
-                if compact and user_edits.get("title")
-                else ({} if compact else user_edits)
+                if thin and user_edits.get("title")
+                else ({} if thin else user_edits)
             ),
             "submitted": r.submitted,
             # 最终生效等级：用户调整优先，否则 AI 等级
             "effective_severity": r.user_severity or r.severity_final,
         },
     }
-    if compact:
+    if compact or slim:
+        # slim（列表行专用）：等同 compact，但保留 ignore_reasons ——
+        # 「AI 未采纳」列表要显示「AI 理由」，而正文类重字段（description/evidence/poc/
+        # raw_request/raw_response/kill_chain/reviewer_notes 等）在列表里一个都不渲染。
+        # 实测这些字段占 412KB/630KB 载荷的九成以上。
+        if slim and r is not None:
+            item["review"]["ignore_reasons"] = r.ignore_reasons or []
         return item
     item.update({
         "description": f.description,
@@ -326,6 +334,7 @@ async def get_finding(finding_id: str, enrich: bool = Query(True),
 async def user_review_queue(task_id: str, search: Optional[str] = Query(None, alias="q"),
                             compact: bool = Query(False),
                             enrich: bool = Query(True),
+                            slim: bool = Query(False),
                             limit: int = Query(0, ge=0, le=500),
                             offset: int = Query(0, ge=0),
                             session: AsyncSession = Depends(get_session)):
@@ -333,13 +342,14 @@ async def user_review_queue(task_id: str, search: Optional[str] = Query(None, al
     q = select(Finding, Review).join(Review, Review.finding_id == Finding.id).where(
         Finding.task_id == task_id, Review.verdict == "accepted", Review.user_status == "pending"
     ).order_by(Review.score.desc())
-    return await _paginated_finding_list(session, q, search, compact, limit, offset, enrich=enrich)
+    return await _paginated_finding_list(session, q, search, compact, limit, offset, enrich=enrich, slim=slim)
 
 
 @router.get("/tasks/{task_id}/submit-list")
 async def submit_list(task_id: str, submitted: Optional[bool] = None,
                       search: Optional[str] = Query(None, alias="q"),
                       compact: bool = False,
+                      slim: bool = False,
                       limit: int = Query(0, ge=0, le=500),
                       offset: int = Query(0, ge=0),
                       session: AsyncSession = Depends(get_session)):
@@ -352,7 +362,7 @@ async def submit_list(task_id: str, submitted: Optional[bool] = None,
     if limit and not search:
         q = q.offset(offset).limit(limit + 1)
     rows = (await session.execute(q)).all()
-    out = [_finding_dict(f, r, compact=compact) for f, r in rows]
+    out = [_finding_dict(f, r, compact=compact, slim=slim) for f, r in rows]
     if search:
         out = [d for d in out if _matches_query(d, search)]
         if limit:
@@ -371,6 +381,7 @@ async def submit_list(task_id: str, submitted: Optional[bool] = None,
 async def rejected_list(task_id: str, search: Optional[str] = Query(None, alias="q"),
                         compact: bool = Query(False),
                         enrich: bool = Query(True),
+                        slim: bool = Query(False),
                         limit: int = Query(0, ge=0, le=500),
                         offset: int = Query(0, ge=0),
                         session: AsyncSession = Depends(get_session)):
@@ -378,11 +389,12 @@ async def rejected_list(task_id: str, search: Optional[str] = Query(None, alias=
     q = select(Finding, Review).join(Review, Review.finding_id == Finding.id).where(
         Finding.task_id == task_id, Review.user_status == "rejected"
     ).order_by(Review.user_reviewed_at.desc().nullslast(), Review.score.desc())
-    return await _paginated_finding_list(session, q, search, compact, limit, offset, enrich=enrich)
+    return await _paginated_finding_list(session, q, search, compact, limit, offset, enrich=enrich, slim=slim)
 
 
 @router.get("/tasks/{task_id}/archived")
 async def archived_list(task_id: str, search: Optional[str] = Query(None, alias="q"),
+                        slim: bool = Query(False),
                         limit: int = Query(0, ge=0, le=200),
                         offset: int = Query(0, ge=0),
                         session: AsyncSession = Depends(get_session)):
@@ -414,7 +426,7 @@ async def archived_list(task_id: str, search: Optional[str] = Query(None, alias=
     )
 
     def _to_dict(f, r):
-        d = _finding_dict(f, r)
+        d = _finding_dict(f, r, slim=slim)
         # 归档原因：ignored=AI 判非漏洞/误杀；deepen=AI 认可值得深挖、但深挖那轮没打穿（疑似好洞）
         if r.verdict == "ignored":
             d["archive_reason"] = "ignored"
@@ -430,7 +442,9 @@ async def archived_list(task_id: str, search: Optional[str] = Query(None, alias=
                 "写/删 · 深挖未果" if r.verdict == "deepen" else "写/删 · AI 未收"
             )
         d["ignore_reasons"] = r.ignore_reasons or []
-        d["deepen_directive"] = r.deepen_directive or ""
+        # 列表行只显示 ignore_reasons 作为「AI 理由」；deepen_directive 是深挖指令长文本，
+        # slim 模式下不下发（详情抽屉会单独取完整版）
+        d["deepen_directive"] = "" if slim else (r.deepen_directive or "")
         return d
 
     # 有搜索时：DB 层无法覆盖全文匹配（跨报告正文/理由等 JSON 字段），仍需取全量再过滤，
