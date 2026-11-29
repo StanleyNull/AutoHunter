@@ -5,6 +5,7 @@ import { copyText, formatLlmErrorCopy, isLlmErrorEvent } from "../clipboard.js";
 import { effectiveSeverity, buildReportMd, buildEdusrcToolReport } from "../report.js";
 import { fmtLocalTime } from "../format.js";
 import ReportDrawer from "../components/ReportDrawer.vue";
+import TokenUsageCard from "../components/TokenUsageCard.vue";
 import TaskEditModal from "../components/TaskEditModal.vue";
 
 defineOptions({ name: "BoardView" });
@@ -1698,16 +1699,7 @@ function parseEventTs(ts) {
             <i>模型</i>
             <b :title="modelName">{{ modelName }}</b>
           </span>
-          <span class="runtime-chip">
-            <i>Token</i>
-            <b>{{ formatTokenCount(tokenUsage.total_tokens) }}</b>
-            <small>输入 {{ formatTokenCount(tokenUsage.prompt_tokens) }} / 输出 {{ formatTokenCount(tokenUsage.completion_tokens) }}</small>
-            <small v-if="cacheHitRate !== null">缓存命中 {{ cacheHitRate }}%（命中价约 1/10）</small>
-          </span>
-          <span class="runtime-chip">
-            <i>请求</i>
-            <b>{{ tokenUsage.requests || 0 }}</b>
-          </span>
+          <!-- Token 与请求数已由下方「TOKEN 用量」可视化条展示，这里不再重复堆文字 -->
           <span class="runtime-chip" :title="engineUsage.last_query || ''">
             <i>测绘</i>
             <b>{{ engineUsage.count || 0 }}</b>
@@ -1822,6 +1814,8 @@ function parseEventTs(ts) {
         <span class="metric-k">SWEEP</span><b>{{ sweepCount }}</b><em>通杀列</em>
       </div>
     </div>
+
+    <TokenUsageCard :usage="tokenUsage" />
 
     <div v-if="assetBreakdown.has" class="asset-strip">
       <span class="asset-title">目标构成</span>

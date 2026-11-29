@@ -2382,6 +2382,120 @@ main {
   border-radius: 13px;
   padding: 10px;
 }
+/* TOKEN 用量可视化条 */
+.usage-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 22px;
+  margin: -6px 0 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background: color-mix(in oklch, var(--surface) 92%, var(--bg));
+}
+.usage-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 120px;
+}
+.usage-title {
+  font-size: 11px;
+  letter-spacing: .08em;
+  color: var(--faint);
+}
+.usage-total {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.usage-bar-wrap {
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+.usage-bar {
+  display: flex;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.usage-bar .seg.in { background: var(--accent); }
+.usage-bar .seg.out { background: var(--ok, #2ea36b); }
+.usage-legend {
+  display: flex;
+  gap: 14px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.usage-legend .lg { display: inline-flex; align-items: center; gap: 5px; }
+.usage-legend .lg i {
+  width: 8px; height: 8px; border-radius: 2px; display: inline-block;
+}
+.usage-legend .lg.in i { background: var(--accent); }
+.usage-legend .lg.out i { background: var(--ok, #2ea36b); }
+.usage-legend em {
+  font-style: normal;
+  color: var(--faint);
+}
+.usage-cache {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cache-ring {
+  width: 52px;
+  height: 52px;
+  transform: rotate(-90deg);
+}
+.cache-ring .ring-bg {
+  fill: none;
+  stroke: var(--surface-2);
+  stroke-width: 7;
+}
+.cache-ring .ring-fg {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 7;
+  stroke-linecap: round;
+  transition: stroke-dasharray .4s ease;
+}
+.cache-meta {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+.cache-meta b {
+  font-size: 15px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.cache-meta span { font-size: 11px; color: var(--faint); }
+.cache-meta small {
+  font-size: 11px;
+  color: var(--ok, #2ea36b);
+}
+.usage-stats {
+  display: flex;
+  gap: 18px;
+}
+.usage-stats div {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+.usage-stats b {
+  font-size: 15px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.usage-stats span { font-size: 11px; color: var(--faint); }
+
 /* 资产构成条：说明这些目标分别是什么情况 */
 .asset-strip {
   display: flex;
