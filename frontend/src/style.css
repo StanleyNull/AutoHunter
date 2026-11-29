@@ -2313,6 +2313,80 @@ main {
   border-radius: 13px;
   padding: 10px;
 }
+/* 快捷筛选行：日期 / 等级 / 类型 / 模型 */
+.filter-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  margin: -10px 0 16px;
+  padding: 10px 12px;
+  background: color-mix(in oklch, var(--surface) 92%, var(--bg));
+  border: 1px solid var(--border-soft);
+  border-radius: 13px;
+}
+.filter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.filter-label {
+  font-size: 12px;
+  color: var(--faint);
+  letter-spacing: .04em;
+}
+.filter-chip {
+  padding: 4px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+  font-variant-numeric: tabular-nums;
+}
+.filter-chip:hover { border-color: var(--accent); color: var(--ink); }
+.filter-chip.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+.filter-chip.sev-严重.active { background: var(--danger); border-color: var(--danger); }
+.filter-chip.sev-高危.active { background: var(--warn); border-color: var(--warn); }
+.filter-chip.sev-中危.active { background: var(--info); border-color: var(--info); }
+.filter-chip.sev-低危.active { background: var(--muted); border-color: var(--muted); }
+.filter-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--faint);
+}
+.filter-select select {
+  padding: 4px 8px;
+  font-size: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--ink);
+  max-width: 190px;
+}
+.filter-reset {
+  margin-left: auto;
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+  border: 1px dashed var(--border);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.filter-reset:hover { color: var(--ink); border-color: var(--accent); }
+
 .search-box {
   flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px;
   background: var(--bg); border: 1px solid var(--border-soft); border-radius: var(--radius-sm);

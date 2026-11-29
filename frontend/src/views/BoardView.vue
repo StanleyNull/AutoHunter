@@ -1,5 +1,5 @@
 <script setup>
-import { ref, shallowRef, triggerRef, onMounted, onUnmounted, computed, watch, nextTick } from "vue";
+import { ref, reactive, shallowRef, triggerRef, onMounted, onUnmounted, computed, watch, nextTick } from "vue";
 import { api, wsUrl, authRoleRef, authReadyRef, loadAuthRole } from "../api.js";
 import { copyText, formatLlmErrorCopy, isLlmErrorEvent } from "../clipboard.js";
 import { effectiveSeverity, buildReportMd, buildEdusrcToolReport } from "../report.js";
@@ -1502,7 +1502,70 @@ function clearSearch() {
   searchDraft.value = "";
   searchText.value = "";
 }
+// ── 快捷筛选（日期 / 等级 / 类型 / 模型）─────────────────────────────
+const DATE_RANGES = [
+  { v: "all", l: "全部时间" },
+  { v: "today", l: "今天" },
+  { v: "3d", l: "近 3 天" },
+  { v: "7d", l: "近 7 天" },
+  { v: "30d", l: "近 30 天" },
+];
+const SEVERITY_OPTIONS = ["严重", "高危", "中危", "低危"];
+const filters = reactive({ date: "all", severity: "all", vulnType: "all", model: "all" });
+
+// 当前 tab 已加载的原始行：用来生成「类型」「模型」下拉的可选值
+const activeRawItems = computed(() => {
+  if (tab.value === "review") return queue.value;
+  if (tab.value === "submit") return submitItems.value;
+  if (tab.value === "killsweep") return killsweepItems.value;
+  if (tab.value === "rejected") return rejectedItems.value;
+  if (tab.value === "archived") return archivedItems.value;
+  return [];
+});
+const vulnTypeOptions = computed(() => {
+  const s = new Set();
+  for (const it of activeRawItems.value) if (it?.vuln_type) s.add(it.vuln_type);
+  return [...s].sort();
+});
+const modelOptions = computed(() => {
+  const s = new Set();
+  for (const it of activeRawItems.value) if (it?.llm_model) s.add(it.llm_model);
+  return [...s].sort();
+});
+const filtersActive = computed(() =>
+  filters.date !== "all" || filters.severity !== "all" || filters.vulnType !== "all" || filters.model !== "all"
+);
+
+function inDateRange(item, key) {
+  if (key === "all") return true;
+  const t = Date.parse(item?.created_at || "");
+  if (!Number.isFinite(t)) return false;
+  if (key === "today") {
+    const d = new Date(t);
+    const n = new Date();
+    return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+  }
+  const days = parseInt(key, 10);
+  return Number.isFinite(days) ? Date.now() - t <= days * 86400000 : true;
+}
+
+function matchFilters(item) {
+  if (!inDateRange(item, filters.date)) return false;
+  if (filters.severity !== "all" && effectiveSeverity(item) !== filters.severity) return false;
+  if (filters.vulnType !== "all" && (item?.vuln_type || "") !== filters.vulnType) return false;
+  if (filters.model !== "all" && (item?.llm_model || "") !== filters.model) return false;
+  return true;
+}
+
+function resetFilters() {
+  filters.date = "all";
+  filters.severity = "all";
+  filters.vulnType = "all";
+  filters.model = "all";
+}
+
 function matchSearch(item) {
+  if (!matchFilters(item)) return false;
   const tokens = searchTokens.value;
   if (!tokens.length) return true;
   const text = stringifyForSearch(item);
@@ -1751,10 +1814,56 @@ function parseEventTs(ts) {
         <input v-model="searchDraft" :placeholder="searchPlaceholder" />
       </div>
       <div class="search-stat">
-        <template v-if="searchTokens.length">命中 {{ visibleCount }} / {{ rawCount }}</template>
+        <template v-if="searchTokens.length || filtersActive">命中 {{ visibleCount }} / {{ rawCount }}</template>
         <template v-else>共 {{ rawCount }} 条</template>
       </div>
       <button class="search-clear" :class="{ hidden: !searchDraft.trim() }" @click="clearSearch">清空</button>
+    </div>
+
+    <div v-if="searchEnabled" class="filter-strip">
+      <div class="filter-group">
+        <span class="filter-label">日期</span>
+        <button
+          v-for="r in DATE_RANGES"
+          :key="r.v"
+          type="button"
+          class="filter-chip"
+          :class="{ active: filters.date === r.v }"
+          @click="filters.date = r.v"
+        >{{ r.l }}</button>
+      </div>
+      <div class="filter-group">
+        <span class="filter-label">等级</span>
+        <button
+          type="button"
+          class="filter-chip"
+          :class="{ active: filters.severity === 'all' }"
+          @click="filters.severity = 'all'"
+        >全部</button>
+        <button
+          v-for="s in SEVERITY_OPTIONS"
+          :key="s"
+          type="button"
+          class="filter-chip"
+          :class="['sev', 'sev-' + s, { active: filters.severity === s }]"
+          @click="filters.severity = s"
+        >{{ s }}</button>
+      </div>
+      <label v-if="vulnTypeOptions.length" class="filter-select">
+        类型
+        <select v-model="filters.vulnType">
+          <option value="all">全部</option>
+          <option v-for="t in vulnTypeOptions" :key="t" :value="t">{{ t }}</option>
+        </select>
+      </label>
+      <label v-if="modelOptions.length > 1" class="filter-select">
+        模型
+        <select v-model="filters.model">
+          <option value="all">全部</option>
+          <option v-for="m in modelOptions" :key="m" :value="m">{{ m }}</option>
+        </select>
+      </label>
+      <button v-if="filtersActive" type="button" class="filter-reset" @click="resetFilters">重置筛选</button>
     </div>
 
     <!-- 看板 -->
