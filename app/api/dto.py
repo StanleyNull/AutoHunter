@@ -117,6 +117,9 @@ class DirectiveRequest(BaseModel):
 
 
 class TaskStats(BaseModel):
+    # 资产构成明细：{分类: 数量}，用于前端显示「这些目标分别是什么情况」
+    # 例：{"scanned":46,"no_vuln":30,"unreachable":15,"stub_301":85,"cluster_pending":79,...}
+    assets: dict[str, int] = {}
     queued: int = 0
     scanning: int = 0
     done: int = 0

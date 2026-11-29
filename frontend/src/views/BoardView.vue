@@ -1309,6 +1309,46 @@ const AGENT_ICON = { orchestrator: "◆", collector: "🛰", worker: "⚔", revi
 const AGENT_LABEL = { orchestrator: "主控", collector: "搜集", worker: "挖掘", reviewer: "审核", killsweep: "通杀", escalation: "扩大危害" };
 
 const stats = computed(() => task.value?.stats || {});
+
+// 资产构成：把「这些目标分别是什么情况」摊开，避免只看到一个总数就以为挖完了
+const ASSET_LABELS = {
+  scanned: ["已检查", "ok"],
+  no_vuln: ["挖过无洞", "ok"],
+  unreachable: ["探活失败", "warn"],
+  error: ["出错", "warn"],
+  cluster_pending: ["同款簇跳过", "muted"],
+  cluster_cooldown: ["簇冷却跳过", "muted"],
+  low_score: ["低分跳过", "muted"],
+  skipped_other: ["其他跳过", "muted"],
+  stub_301: ["301 空壳", "stub"],
+  stub_404: ["404 空壳", "stub"],
+  stub_403: ["403 空壳", "stub"],
+  stub_default: ["默认页", "stub"],
+};
+const ASSET_ORDER = [
+  "scanned", "no_vuln", "unreachable", "error",
+  "stub_301", "stub_404", "stub_403", "stub_default",
+  "cluster_pending", "cluster_cooldown", "low_score", "skipped_other",
+];
+// 状态类（互斥，合计 = 目标总数）与空壳类（按标题统计，会与状态重叠）分开显示，
+// 否则两个数字相加会大于目标总数，看起来像凭空多出资产。
+const STATUS_KEYS = ["scanned", "no_vuln", "unreachable", "error", "cluster_pending", "cluster_cooldown", "low_score", "skipped_other"];
+const STUB_KEYS = ["stub_301", "stub_404", "stub_403", "stub_default"];
+function _pickAsset(src, keys) {
+  const out = [];
+  for (const key of keys) {
+    const n = Number(src[key] || 0);
+    if (n > 0) out.push({ key, count: n, label: ASSET_LABELS[key]?.[0] || key, tone: ASSET_LABELS[key]?.[1] || "muted" });
+  }
+  return out;
+}
+const assetBreakdown = computed(() => {
+  const src = stats.value?.assets || {};
+  const statusItems = _pickAsset(src, STATUS_KEYS);
+  const stubItems = _pickAsset(src, STUB_KEYS);
+  const total = statusItems.reduce((s, x) => s + x.count, 0);
+  return { statusItems, stubItems, total, has: statusItems.length || stubItems.length };
+});
 // Tab 徽标/指标卡计数：统一以 stats 为权威来源（stats 随 loadTask 在挂载时与每次实时事件刷新），
 // 无需点开对应 Tab 就能显示并实时更新。当前已加载的 Tab 若数组数更大(刚增量加载更多页)则取较大值，
 // 避免分页 compact 限制导致显示偏小。
@@ -1781,6 +1821,26 @@ function parseEventTs(ts) {
       <div class="metric-card sweep">
         <span class="metric-k">SWEEP</span><b>{{ sweepCount }}</b><em>通杀列</em>
       </div>
+    </div>
+
+    <div v-if="assetBreakdown.has" class="asset-strip">
+      <span class="asset-title">目标构成</span>
+      <span
+        v-for="a in assetBreakdown.statusItems"
+        :key="a.key"
+        class="asset-chip"
+        :class="a.tone"
+        :title="'共 ' + a.count + ' 个目标属于「' + a.label + '」'"
+      >{{ a.label }} <b>{{ a.count }}</b></span>
+      <span v-if="assetBreakdown.stubItems.length" class="asset-sep"></span>
+      <span v-if="assetBreakdown.stubItems.length" class="asset-title sub">其中标题是默认页/空壳</span>
+      <span
+        v-for="a in assetBreakdown.stubItems"
+        :key="a.key"
+        class="asset-chip"
+        :class="a.tone"
+        :title="'共 ' + a.count + ' 个目标的标题是「' + a.label + '」这类默认页，通常没有挖掘价值（与上排状态重叠计数）'"
+      >{{ a.label }} <b>{{ a.count }}</b></span>
     </div>
 
     <div class="tabs" role="tablist">

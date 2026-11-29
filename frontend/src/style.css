@@ -2313,6 +2313,54 @@ main {
   border-radius: 13px;
   padding: 10px;
 }
+/* 资产构成条：说明这些目标分别是什么情况 */
+.asset-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: -6px 0 16px;
+  padding: 9px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background: color-mix(in oklch, var(--surface) 92%, var(--bg));
+}
+.asset-title {
+  font-size: 12px;
+  color: var(--faint);
+  letter-spacing: .04em;
+  margin-right: 2px;
+}
+.asset-sep {
+  width: 1px;
+  align-self: stretch;
+  margin: 2px 4px;
+  background: var(--border);
+}
+.asset-title.sub {
+  color: var(--faint);
+  opacity: .85;
+}
+.asset-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  font-size: 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.asset-chip b { color: var(--ink); font-weight: 600; }
+.asset-chip.ok { border-color: color-mix(in oklch, var(--ok) 35%, var(--border)); }
+.asset-chip.ok b { color: var(--ok); }
+.asset-chip.warn { border-color: color-mix(in oklch, var(--warn) 40%, var(--border)); }
+.asset-chip.warn b { color: var(--warn); }
+.asset-chip.stub { border-style: dashed; }
+.asset-chip.stub b { color: var(--faint); }
+
 /* 快捷筛选行：日期 / 等级 / 类型 / 模型 */
 .filter-strip {
   display: flex;

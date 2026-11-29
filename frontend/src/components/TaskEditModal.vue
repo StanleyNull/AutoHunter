@@ -332,11 +332,15 @@ async function save() {
         <p v-if="!isSiteMode" class="field-hint">各引擎 API Key 在「设置 → 资产测绘」配置。</p>
         <label v-if="!isSiteMode">搜集方式
           <select v-model="form.intent_mode">
-            <option value="">自动判断</option>
-            <option value="syntax">查询语法（当前引擎官网语法）</option>
-            <option value="intent">自然语言意图</option>
+            <option value="">自动：首轮用我的语法，之后由 LLM 换角度演化</option>
+            <option value="syntax">只用我写的语法（不演化，推荐）</option>
+            <option value="intent">自然语言意图（LLM 自己写语法）</option>
           </select>
         </label>
+        <p v-if="!isSiteMode" class="field-hint">
+          「自动」首轮用你的语法，之后每轮让 LLM 换角度扩展——命中资产可能因此变窄（例如只剩个位数）；
+          要始终按你写的语法原样请求，请选「只用我写的语法」。
+        </p>
       </div>
 
       <label>漏洞类型（逗号分隔） <input v-model="form.vuln_types" /></label>

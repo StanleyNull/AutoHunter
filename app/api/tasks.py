@@ -319,12 +319,57 @@ def _task_to_dto(t: Task, stats: TaskStats | None = None,
     )
 
 
+_SKIP_BUCKETS = {
+    "skip_cluster_pending": "cluster_pending",
+    "skip_cluster_cooldown": "cluster_cooldown",
+    "skip_low_success": "low_score",
+}
+
+_DEAD_BUCKETS = {
+    "no_vuln": "no_vuln",
+    "unreachable": "unreachable",
+    "error": "error",
+}
+
+
+def _asset_bucket(status: str, verdict: str | None) -> str:
+    """把目标归到「资产构成」的一个分类里（空串表示不统计）。"""
+    v = (verdict or "").strip()
+    if status == "done":
+        return _DEAD_BUCKETS.get(v, "scanned")
+    if status == "dead":
+        return _DEAD_BUCKETS.get(v, "scanned")
+    if status == "skipped":
+        return _SKIP_BUCKETS.get(v, "skipped_other")
+    return ""
+
+
+def _stub_kind(title: str) -> str:
+    """识别默认页/空壳标题：这类资产通常没有挖掘价值，单列出来免得 SITES 数字虚高。"""
+    t = (title or "").strip().lower()
+    if not t:
+        return ""
+    if "301" in t and ("moved" in t or "permanently" in t):
+        return "stub_301"
+    if "404" in t and ("not found" in t or t.startswith("404") or t == "404"):
+        return "stub_404"
+    if "403" in t and ("forbidden" in t or t.startswith("403")):
+        return "stub_403"
+    if any(x in t for x in ("welcome to nginx", "apache2 debian default page", "iis windows server",
+                            "it works!", "site not found", "default page", "test page")):
+        return "stub_default"
+    return ""
+
+
 async def _compute_stats(session: AsyncSession, task_id: str) -> TaskStats:
     stats = TaskStats()
+    assets: dict[str, int] = {}
     rows = await session.execute(
-        select(Target.status, func.count()).where(Target.task_id == task_id).group_by(Target.status)
+        select(Target.status, Target.verdict, func.count())
+        .where(Target.task_id == task_id)
+        .group_by(Target.status, Target.verdict)
     )
-    for status, cnt in rows.all():
+    for status, verdict, cnt in rows.all():
         if status == "queued":
             stats.queued += cnt
         elif status in ("assigned", "scanning"):
@@ -335,6 +380,20 @@ async def _compute_stats(session: AsyncSession, task_id: str) -> TaskStats:
             stats.dead += cnt
         elif status == "skipped":
             stats.skipped += cnt
+        bucket = _asset_bucket(status, verdict)
+        if bucket:
+            assets[bucket] = assets.get(bucket, 0) + cnt
+    # 空壳/默认页标题分布：单独按 title 聚合一次（量小，且这两类正好是用户最想看到的）
+    stub_rows = await session.execute(
+        select(Target.title, func.count())
+        .where(Target.task_id == task_id, Target.title.isnot(None), Target.title != "")
+        .group_by(Target.title)
+    )
+    for title, cnt in stub_rows.all():
+        kind = _stub_kind(title)
+        if kind:
+            assets[kind] = assets.get(kind, 0) + cnt
+    stats.assets = assets
 
     # findings 两项计数合并为一次扫表（conditional aggregation）：
     # findings_total 排除 superseded（被打回深挖让位的旧线索，不算真实漏洞）。
