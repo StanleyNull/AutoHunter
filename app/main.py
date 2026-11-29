@@ -34,7 +34,7 @@ from app.agent_runtime import (
     REVIEW_MAX_CONCURRENCY,
     WORKER_MAX_CONCURRENCY,
 )
-from app.api import backup, findings, intel, proxy, runtime_logs, settings, stream, tasks, update, vulns
+from app.api import backup, findings, intel, proxy, runtime_logs, settings, stream, tasks, update, usage, vulns
 from app.api import assets as assets_api
 from app.backup import run_periodic_backup
 from app.db.session import init_db, run_periodic_wal_checkpoint
@@ -212,6 +212,7 @@ async def security_middleware(request: Request, call_next):
     return response
 
 app.include_router(tasks.router)
+app.include_router(usage.router)
 app.include_router(findings.router)
 app.include_router(stream.router)
 app.include_router(intel.router)

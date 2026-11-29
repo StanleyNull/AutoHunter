@@ -195,6 +195,10 @@ async function confirmDelete() {
     deleting.value = false;
   }
 }
+// 一键跳到该任务的漏洞列表（复审队列）
+function gotoFindings(t) {
+  router.push(`/task/${t.id}?tab=review`);
+}
 function closeEdit() {
   editOpen.value = false;
   editingTask.value = null;
@@ -203,9 +207,29 @@ function onSaved() {
   closeEdit();
   load();
 }
+// 每日 token 用量（近 14 天），用于列表页顶部的柱状图
+const usageDays = ref([]);
+const usageTotal = ref(0);
+async function loadUsage() {
+  try {
+    const r = await api.dailyUsage(14);
+    usageDays.value = r.days || [];
+    usageTotal.value = r.total_tokens || 0;
+  } catch {
+    usageDays.value = [];
+    usageTotal.value = 0;
+  }
+}
+const usageMax = computed(() => Math.max(1, ...usageDays.value.map((d) => d.total_tokens || 0)));
+const usagePeakIdx = computed(() => {
+  let idx = -1, best = -1;
+  usageDays.value.forEach((d, i) => { if ((d.total_tokens || 0) > best) { best = d.total_tokens || 0; idx = i; } });
+  return best > 0 ? idx : -1;
+});
+
 onMounted(async () => {
   if (!authReadyRef.value) await loadAuthRole();
-  await load();
+  await Promise.all([load(), loadUsage()]);
 });
 onActivated(() => {
   if (tasks.value.length) load({ background: true });
@@ -228,6 +252,29 @@ watch(hasRunning, () => syncPoller());
 <template>
   <section class="view tasks-view" :class="{ 'is-refreshing': refreshing }">
     <div v-if="refreshing && !initialLoading" class="view-progress" aria-hidden="true"><i></i></div>
+    <div v-if="usageDays.length" class="usage-daily">
+      <div class="ud-head">
+        <span class="ud-title">近 14 天 TOKEN 用量</span>
+        <b>{{ (usageTotal / 1e6).toFixed(2) }}M</b>
+        <span class="ud-hint">柱高 = 当天消耗，悬停看明细</span>
+      </div>
+      <p v-if="usageTotal === 0" class="ud-empty">
+        从本次升级开始按天累计（历史只存了累计总量，拆不出每天）；各任务的累计用量见其看板。
+      </p>
+      <div v-if="usageTotal > 0" class="ud-bars">
+        <div
+          v-for="(d, i) in usageDays"
+          :key="d.day"
+          class="ud-col"
+          :class="{ peak: i === usagePeakIdx }"
+          :title="d.day + '：' + (d.total_tokens / 1000).toFixed(1) + 'K tokens · ' + d.requests + ' 次请求'"
+        >
+          <div class="ud-bar" :style="{ height: Math.max(2, Math.round((d.total_tokens / usageMax) * 100)) + '%' }"></div>
+          <span class="ud-day">{{ d.day.slice(5) }}</span>
+        </div>
+      </div>
+    </div>
+
     <header class="page-head">
       <div>
         <h2>任务列表</h2>
@@ -296,6 +343,11 @@ watch(hasRunning, () => syncPoller());
             <span v-if="t.status === 'running'" class="pulse"></span>
             <b>{{ t.name }}</b>
           </div>
+          <span v-if="t.findings_total > 0" class="findings-chip"
+                :title="`已发现 ${t.findings_total} 个漏洞，点击查看复审队列`"
+                @click.stop="gotoFindings(t)">
+            <b>{{ t.findings_total }}</b> 洞
+          </span>
           <span v-if="t.pending_user_review > 0" class="review-dot"
                 :title="`${t.pending_user_review} 个漏洞待复审`">{{ t.pending_user_review }}</span>
           <div class="task-card-meta">

@@ -1,5 +1,6 @@
 <script setup>
 import { ref, reactive, shallowRef, triggerRef, onMounted, onUnmounted, computed, watch, nextTick } from "vue";
+import { useRoute } from "vue-router";
 import { api, wsUrl, authRoleRef, authReadyRef, loadAuthRole } from "../api.js";
 import { copyText, formatLlmErrorCopy, isLlmErrorEvent } from "../clipboard.js";
 import { effectiveSeverity, buildReportMd, buildEdusrcToolReport } from "../report.js";
@@ -842,7 +843,13 @@ function syncPollers() {
   }), running ? 15000 : 30000);
 }
 
+const route = useRoute();
+const LIST_TAB_VALUES = new Set(["board", "review", "submit", "killsweep", "rejected", "archived"]);
+
 onMounted(async () => {
+  // 支持从任务列表的「N 洞」一键跳转到指定 tab（如 ?tab=review）
+  const wanted = String(route.query?.tab || "");
+  if (LIST_TAB_VALUES.has(wanted)) tab.value = wanted;
   window.addEventListener("autohunter-auth-role", onAuthOrTokenChange);
   window.addEventListener("autohunter-token-changed", onAuthOrTokenChange);
   if (!authReadyRef.value) await loadAuthRole();

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from threading import Lock
+from datetime import datetime
 from time import time
 from typing import Any
 
@@ -15,6 +16,13 @@ _LOCK = Lock()
 _WRITE_LOCK = Lock()
 _USAGE: dict[str, dict[str, Any]] = {}
 _DIRTY: set[str] = set()
+# 待落库的「按天增量」：{task_id: {day: {字段: 增量}}}
+_DAILY_PENDING: dict[str, dict[str, dict[str, int]]] = {}
+
+
+def _today() -> str:
+    """本地日期 YYYY-MM-DD（用户看到的「今天」）。"""
+    return datetime.now().strftime("%Y-%m-%d")
 
 
 def _empty(model: str = "") -> dict[str, Any]:
@@ -72,6 +80,18 @@ def record_usage(task_id: str | None, model: str, prompt_tokens: int = 0,
         row["model"] = model
         row["updated_at"] = time()
         _DIRTY.add(task_id)
+        # 按天增量（与总计数器分开攒，落库时才合并）
+        day = _today()
+        daily = _DAILY_PENDING.setdefault(task_id, {}).setdefault(day, {
+            "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
+            "cache_hit_tokens": 0, "cache_miss_tokens": 0, "requests": 0,
+        })
+        daily["prompt_tokens"] += prompt
+        daily["completion_tokens"] += completion
+        daily["total_tokens"] += total
+        daily["cache_hit_tokens"] += cache_hit
+        daily["cache_miss_tokens"] += cache_miss
+        daily["requests"] += 1
         should_flush = row["requests"] % 5 == 0
     if should_flush:
         persist_usage(task_id)
@@ -109,6 +129,60 @@ def persist_usage(task_id: str | None) -> None:
     if not row or not (row.get("requests") or row.get("total_tokens")):
         return
     _write_runtime_stats(task_id, {"llm": _normalize(row, str(row.get("model") or ""))})
+    _flush_daily(task_id)
+
+
+def _flush_daily(task_id: str) -> None:
+    """把攒下的按天增量合并进 usage_daily（upsert：存在则累加）。"""
+    with _LOCK:
+        pending = _DAILY_PENDING.get(task_id) or {}
+        if not pending:
+            return
+        _DAILY_PENDING[task_id] = {}
+    conn = None
+    try:
+        from app.db.session import DB_PATH  # noqa: WPS433  延迟导入，避免循环依赖
+        conn = sqlite3.connect(str(DB_PATH), timeout=10)
+        cur = conn.cursor()
+        for day, delta in pending.items():
+            cur.execute(
+                """
+                INSERT INTO usage_daily
+                    (task_id, day, prompt_tokens, completion_tokens, total_tokens,
+                     cache_hit_tokens, cache_miss_tokens, requests, updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(task_id, day) DO UPDATE SET
+                    prompt_tokens = prompt_tokens + excluded.prompt_tokens,
+                    completion_tokens = completion_tokens + excluded.completion_tokens,
+                    total_tokens = total_tokens + excluded.total_tokens,
+                    cache_hit_tokens = cache_hit_tokens + excluded.cache_hit_tokens,
+                    cache_miss_tokens = cache_miss_tokens + excluded.cache_miss_tokens,
+                    requests = requests + excluded.requests,
+                    updated_at = excluded.updated_at
+                """,
+                (task_id, day, delta["prompt_tokens"], delta["completion_tokens"],
+                 delta["total_tokens"], delta["cache_hit_tokens"], delta["cache_miss_tokens"],
+                 delta["requests"], _now_text()),
+            )
+        conn.commit()
+    except Exception:
+        # 表还没建好/被锁：把增量还回去，下次再试，绝不丢账
+        with _LOCK:
+            back = _DAILY_PENDING.setdefault(task_id, {})
+            for day, delta in pending.items():
+                tgt = back.setdefault(day, {k: 0 for k in delta})
+                for k, v in delta.items():
+                    tgt[k] = tgt.get(k, 0) + v
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _now_text() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def persist_dirty_usage() -> None:

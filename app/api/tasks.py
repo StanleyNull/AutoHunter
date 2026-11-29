@@ -293,7 +293,8 @@ def _public_auth_bindings(task: Task, observer: bool = False) -> list[dict]:
 
 
 def _task_to_dto(t: Task, stats: TaskStats | None = None,
-                 pending_user_review: int = 0, observer: bool = False) -> TaskResponse:
+                 pending_user_review: int = 0, observer: bool = False,
+                 findings_total: int = 0) -> TaskResponse:
     model_config = _public_model_config(t)
     if observer:
         model_config = _observer_model_config()
@@ -314,6 +315,7 @@ def _task_to_dto(t: Task, stats: TaskStats | None = None,
         ),
         engine_usage={} if observer else engine_snapshot(t.id, persisted=_runtime_parts(t)[1]),
         created_at=to_cst_iso(t.created_at), updated_at=to_cst_iso(t.updated_at),
+        findings_total=findings_total,
         stats=stats, pending_user_review=pending_user_review,
         is_top=getattr(t, "is_top", False),
     )
@@ -622,8 +624,21 @@ async def list_tasks(request: Request, session: AsyncSession = Depends(get_sessi
     )
     for tid, cnt in pr_rows.all():
         pending_map[tid] = cnt
+    # 一次聚合拿到所有任务的「已发现漏洞数」（排除被打回深挖让位的旧线索）
+    findings_map: dict[str, int] = {}
+    f_rows = await session.execute(
+        select(Finding.task_id, func.count())
+        .where(Finding.status != "superseded")
+        .group_by(Finding.task_id)
+    )
+    for tid, cnt in f_rows.all():
+        findings_map[tid] = cnt
     observer = _is_observer(request)
-    return [_task_to_dto(t, pending_user_review=pending_map.get(t.id, 0), observer=observer) for t in tasks]
+    return [
+        _task_to_dto(t, pending_user_review=pending_map.get(t.id, 0), observer=observer,
+                     findings_total=findings_map.get(t.id, 0))
+        for t in tasks
+    ]
 
 
 class TaskTopRequest(BaseModel):

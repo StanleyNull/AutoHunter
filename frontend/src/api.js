@@ -323,6 +323,8 @@ export const api = {
     streamSSE(`/api/findings/${id}/assistant/stream`, { message }, onEvent, false, signal),
   userReview: (id, data) => req("PATCH", `/api/results/${id}`, data),
   deepen: (id, directive) => req("POST", `/api/results/${id}/deepen`, { directive }),
+  dailyUsage: (days = 14, taskId = "") =>
+    req("GET", `/api/usage/daily${qs({ days, task_id: taskId || undefined })}`),
   getSettings: () => req("GET", "/api/settings"),
   providerHealth: () => req("GET", "/api/settings/provider-health"),
   updateSettings: (data) => req("PUT", "/api/settings", data),

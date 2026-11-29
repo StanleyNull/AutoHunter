@@ -161,6 +161,8 @@ class TaskResponse(BaseModel):
     engine_config: dict = Field(default_factory=dict)
     llm_usage: dict = Field(default_factory=dict)
     engine_usage: dict = Field(default_factory=dict)
+    findings_total: int = 0        # 该任务已发现的漏洞数（列表页展示 + 一键跳转）
+    pending_user_review: int = 0   # 待人工复审数
     created_at: str
     updated_at: str
     stats: Optional[TaskStats] = None

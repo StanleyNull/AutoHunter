@@ -254,6 +254,25 @@ class TaskEvent(Base):
     ts: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
 
 
+class UsageDaily(Base):
+    """按天累计的 LLM token 用量（task × 日期）。
+
+    运行态计数在内存里，落库只按 (task_id, day) 累加，便于看「每天用了多少 token」。
+    day 用本地日期（YYYY-MM-DD），与用户看到的「今天/昨天」一致。
+    """
+    __tablename__ = "usage_daily"
+
+    task_id: Mapped[str] = mapped_column(ForeignKey("tasks.id"), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)   # YYYY-MM-DD
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    total_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_hit_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_miss_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    requests: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
+
+
 class Intel(Base):
     """全局情报库（跨任务共享）：沉淀挖洞过程中可复用的知识。
 

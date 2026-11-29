@@ -2382,6 +2382,83 @@ main {
   border-radius: 13px;
   padding: 10px;
 }
+/* 列表页：近 14 天 TOKEN 用量柱状图 */
+.usage-daily {
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background: color-mix(in oklch, var(--surface) 92%, var(--bg));
+}
+.ud-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.ud-title {
+  font-size: 11px;
+  letter-spacing: .08em;
+  color: var(--faint);
+}
+.ud-head b {
+  font-size: 18px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.ud-hint { font-size: 11px; color: var(--faint); margin-left: auto; }
+.ud-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 72px;
+}
+.ud-col {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  height: 100%;
+  cursor: default;
+}
+.ud-bar {
+  width: 100%;
+  max-width: 26px;
+  border-radius: 4px 4px 2px 2px;
+  background: color-mix(in oklch, var(--accent) 55%, var(--surface-2));
+  transition: background .15s ease;
+}
+.ud-col:hover .ud-bar { background: var(--accent); }
+.ud-col.peak .ud-bar { background: var(--accent); }
+.ud-day {
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 列表页：任务卡上的漏洞数（点击跳转） */
+.findings-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in oklch, var(--warn) 45%, var(--border));
+  background: color-mix(in oklch, var(--warn) 12%, transparent);
+  color: var(--warn);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease;
+}
+.findings-chip b { font-size: 12px; font-variant-numeric: tabular-nums; }
+.findings-chip:hover {
+  border-color: var(--warn);
+  background: color-mix(in oklch, var(--warn) 22%, transparent);
+}
+
 /* TOKEN 用量可视化条 */
 .usage-strip {
   display: flex;
