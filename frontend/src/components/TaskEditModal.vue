@@ -4,12 +4,28 @@ import { api } from "../api.js";
 import { useAuthBindings, emptyBinding } from "../composables/useAuthBindings.js";
 import LlmModelPicker from "./LlmModelPicker.vue";
 import LlmPoolEditor from "./LlmPoolEditor.vue";
+import QueryExamples from "./QueryExamples.vue";
 
 const props = defineProps({
   open: Boolean,
   task: Object,
 });
+
 const emit = defineEmits(["close", "saved"]);
+
+// 语法示例：从当前语法里认出域名，套用示例时替换成它，避免用户手改
+const querySamples = ref([]);
+function buildQuerySamples(query) {
+  const m = String(query || "").match(/domain\s*=\s*"([^"]+)"/i);
+  const d = (m && m[1]) || "school.edu.cn";
+  return [
+    `domain="${d}"`,
+    `domain="${d}" && (port="80" || port="443" || port="8080" || port="8000" || port="8443")`,
+    `cert="${d}"`,
+    `domain="${d}" && (title="登录" || title="管理" || title="平台")`,
+    `title="统一身份认证" && domain="${d}"`,
+  ];
+}
 
 const models = ref([]);
 const modelsLoading = ref(false);
@@ -136,6 +152,7 @@ function fill(task) {
   form.engine = task.engine || "";
   form.fofa_query = task.fofa_query || "";
   form.intent_mode = fofaCfg.intent_mode || "";
+  querySamples.value = buildQuerySamples(form.fofa_query);
   form.manual_targets = (task.manual_targets || []).join("\n");
   form.src_rules = task.src_rules || "";
   form.base_url = modelCfg.base_url || "";
@@ -191,6 +208,10 @@ function fill(task) {
   models.value = [];
   modelsError.value = "";
 }
+
+watch(() => form.fofa_query, (q) => {
+  querySamples.value = buildQuerySamples(q);
+});
 
 watch(() => props.task, fill, { immediate: true });
 watch(() => props.open, (open) => {
@@ -337,10 +358,17 @@ async function save() {
             <option value="intent">自然语言意图（LLM 自己写语法）</option>
           </select>
         </label>
-        <p v-if="!isSiteMode" class="field-hint">
-          「自动」首轮用你的语法，之后每轮让 LLM 换角度扩展——命中资产可能因此变窄（例如只剩个位数）；
-          要始终按你写的语法原样请求，请选「只用我写的语法」。
-        </p>
+        <div v-if="!isSiteMode" class="mode-note">
+          <b>自动</b>：首轮用你的语法，之后每轮让 LLM「换角度扩展」——命中的资产会因此<span class="warn-text">变窄</span>
+          （实测同一个域名从 429 条掉到 1 条）。<br>
+          <b>只用我写的语法</b>：永远原样请求，<span class="ok-text">不会变窄</span>，推荐。<br>
+          <b>自然语言意图</b>：你只写要找什么，语法由 LLM 生成并演化。
+        </div>
+        <QueryExamples
+          v-if="!isSiteMode && form.intent_mode !== 'intent'"
+          :samples="querySamples"
+          @pick="form.fofa_query = $event"
+        />
       </div>
 
       <label>漏洞类型（逗号分隔） <input v-model="form.vuln_types" /></label>

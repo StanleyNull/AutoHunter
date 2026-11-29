@@ -1409,6 +1409,75 @@ main {
   border-radius: 4px;
 }
 .field-hint.warn-hint { color: var(--warn); }
+
+/* 搜集方式说明：把「自动会演化语法」的副作用显式标出来 */
+.mode-note {
+  grid-column: 1 / -1;
+  margin: 2px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.mode-note b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.mode-note .warn-text {
+  color: var(--warn);
+  font-weight: 600;
+}
+.mode-note .ok-text {
+  color: var(--ok);
+  font-weight: 600;
+}
+.mode-note + .query-examples {
+  margin-top: -4px;
+}
+
+/* 可点击套用的语法示例 */
+.query-examples {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0 0 4px;
+}
+.qe-title {
+  font-size: 12px;
+  color: var(--faint);
+  letter-spacing: .04em;
+}
+.qe-chip {
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--border);
+  background: var(--bg);
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease;
+  max-width: 100%;
+}
+.qe-chip code {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 12px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+  max-width: 46ch;
+}
+.qe-chip:hover {
+  border-color: var(--accent);
+  border-style: solid;
+}
+.qe-chip:hover code {
+  color: var(--accent);
+}
 .auth-bindings {
   margin: 8px 0 12px;
   padding: 12px 14px;

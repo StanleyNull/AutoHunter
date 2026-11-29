@@ -5,9 +5,27 @@ import { api } from "../api.js";
 import { useAuthBindings } from "../composables/useAuthBindings.js";
 import LlmModelPicker from "../components/LlmModelPicker.vue";
 import LlmPoolEditor from "../components/LlmPoolEditor.vue";
+import QueryExamples from "../components/QueryExamples.vue";
 
 const router = useRouter();
 const adv = ref(false);
+
+// 语法示例：从当前语法里认出域名，套用示例时替换成它
+const querySamples = ref([]);
+function buildQuerySamples(query) {
+  const m = String(query || "").match(/domain\s*=\s*"([^"]+)"/i);
+  const d = (m && m[1]) || "school.edu.cn";
+  return [
+    `domain="${d}"`,
+    `domain="${d}" && (port="80" || port="443" || port="8080" || port="8000" || port="8443")`,
+    `cert="${d}"`,
+    `domain="${d}" && (title="登录" || title="管理" || title="平台")`,
+    `title="统一身份认证" && domain="${d}"`,
+  ];
+}
+watch(() => form.fofa_query, (q) => {
+  querySamples.value = buildQuerySamples(q);
+}, { immediate: true });
 const form = reactive({
   name: "",
   src_type: "edusrc",
@@ -401,18 +419,26 @@ onMounted(async () => {
             <div class="create-field">
               <span>怎么写条件</span>
               <div class="llm-mode-switch create-seg" role="radiogroup" aria-label="搜集方式">
-                <button type="button" role="radio" :aria-checked="form.intent_mode === ''" :class="{ active: form.intent_mode === '' }" @click="form.intent_mode = ''">自动判断</button>
-                <button type="button" role="radio" :aria-checked="form.intent_mode === 'syntax'" :class="{ active: form.intent_mode === 'syntax' }" @click="form.intent_mode = 'syntax'">查询语法</button>
-                <button type="button" role="radio" :aria-checked="form.intent_mode === 'intent'" :class="{ active: form.intent_mode === 'intent' }" @click="form.intent_mode = 'intent'">大白话意图</button>
+                <button type="button" role="radio" :aria-checked="form.intent_mode === ''" :class="{ active: form.intent_mode === '' }" @click="form.intent_mode = ''" title="首轮用你的语法，之后由 LLM 换角度演化，命中会变窄">自动（会演化）</button>
+                <button type="button" role="radio" :aria-checked="form.intent_mode === 'syntax'" :class="{ active: form.intent_mode === 'syntax' }" @click="form.intent_mode = 'syntax'" title="永远原样请求你写的语法，不演化（推荐）">只用我的语法</button>
+                <button type="button" role="radio" :aria-checked="form.intent_mode === 'intent'" :class="{ active: form.intent_mode === 'intent' }" @click="form.intent_mode = 'intent'" title="你只写要找什么，语法由 LLM 生成">大白话意图</button>
               </div>
             </div>
             <label>
               {{ form.intent_mode === "intent" ? "要找什么（大白话）" : "查询语法" }}
               <textarea v-model="form.fofa_query" rows="3" :placeholder="queryPlaceholder"></textarea>
             </label>
-            <p v-if="form.intent_mode !== 'intent'" class="field-hint">
-              按当前引擎官网语法原样请求，不会改写成别的引擎。示例 <code>{{ queryHintSample }}</code>
-            </p>
+            <div v-if="form.intent_mode !== 'intent'" class="mode-note">
+              <b>自动</b>：首轮用你的语法，之后每轮让 LLM「换角度扩展」——命中的资产会因此<span class="warn-text">变窄</span>
+              （实测同一个域名从 429 条掉到 1 条）。<br>
+              <b>只用我的语法</b>：永远原样请求，<span class="ok-text">不会变窄</span>，推荐。<br>
+              按当前引擎官网语法写，不会改写成别的引擎语法。
+            </div>
+            <QueryExamples
+              v-if="form.intent_mode !== 'intent'"
+              :samples="querySamples"
+              @pick="form.fofa_query = $event"
+            />
             <p v-else class="create-mini">搜集 Agent 会把意图翻成语法，并按结果逐轮演化。</p>
           </template>
           <label v-else>协作重点
