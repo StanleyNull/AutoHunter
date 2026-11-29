@@ -190,6 +190,8 @@ class EngineSettingsDTO(BaseModel):
 
 
 class DefaultsSettingsDTO(BaseModel):
+    # 全局 worker 并发位（所有任务共享）：设置页可改，保存后立即对运行中的信号量生效
+    worker_slots: Optional[int] = None
     concurrency: Optional[int] = None
     deepen_cap: Optional[int] = None
     skip_score_threshold: Optional[float] = None

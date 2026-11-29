@@ -33,7 +33,7 @@ from app.agents.prompts import is_enterprise_src, should_escalate
 from app.agents.reviewer import Reviewer
 from app.agents.worker import Worker
 from app.agent_runtime import (
-    AGENT_EXECUTOR, COLLECTOR_IO_EXECUTOR, WORKER_MAX_CONCURRENCY,
+    AGENT_EXECUTOR, COLLECTOR_IO_EXECUTOR,
     QUEUE_LIVENESS_BATCH_SIZE, QUEUE_LIVENESS_CONCURRENCY,
     agent_semaphore, shutdown_agent_executor,
 )
@@ -144,6 +144,44 @@ WORKER_WAIT_POLL_INTERVAL = float(os.environ.get("WORKER_WAIT_POLL_INTERVAL", "1
 # 等待 worker 并发位的超时：并发位被幽灵线程长期占住时 acquire 可能永远等不到，
 # 超时后把目标回队列并退出本协程，避免「启动中…」无限挂起（由下一轮 tick 再试）。
 WORKER_SEM_ACQUIRE_TIMEOUT = float(os.environ.get("WORKER_SEM_ACQUIRE_TIMEOUT", "120"))
+
+# 全局 worker 协程登记表：所有任务共享 WORKER_MAX_CONCURRENCY 个并发位。
+# 若每个任务只按「本任务并发」起协程，多任务并行时总协程数会超过全局槽位，
+# 多出来的协程只能阻塞在 worker_sem.acquire()，但目标已被标成 scanning、也被写进
+# 实时表，UI 就显示成「启动中」却没有 worker 在跑；等位超时再回队重派，形成永远
+# 「启动中」的假死循环（正是 3 个任务 6+5+5=16 并发 挤 8 个槽位的现象）。
+# 派发前统一按全局余量收口，排队中的目标保持 queued，不再产生幽灵「启动中」。
+_GLOBAL_WORKER_TASKS: set = set()
+
+
+def _worker_limit() -> int:
+    """全局 worker 并发位（运行时动态读取）。
+
+    不能直接 import 常量：设置页可以在不重启的前提下改这个值，
+    模块级 from-import 会绑定到导入当时的旧值，改动就读不到了。
+    """
+    from app import agent_runtime
+    return int(getattr(agent_runtime, "WORKER_MAX_CONCURRENCY", 20))
+
+
+def worker_pool_snapshot() -> dict:
+    """全局 worker 池快照：给设置页/看板显示「占用 X / 上限 Y」用。
+
+    in_use 指已登记（在跑或正在起）的 worker 协程数；排队中的目标不计入，
+    它们停在 queued，等池子空出位置再出队。
+    """
+    for done_task in [t for t in _GLOBAL_WORKER_TASKS if t.done()]:
+        _GLOBAL_WORKER_TASKS.discard(done_task)
+    limit = _worker_limit()
+    in_use = len(_GLOBAL_WORKER_TASKS)
+    return {"limit": limit, "in_use": in_use, "free": max(0, limit - in_use)}
+
+
+def _global_worker_slots_free() -> int:
+    """全局还能再起多少个 worker 协程（顺手清掉已结束的登记）。"""
+    for done_task in [t for t in _GLOBAL_WORKER_TASKS if t.done()]:
+        _GLOBAL_WORKER_TASKS.discard(done_task)
+    return max(0, _worker_limit() - len(_GLOBAL_WORKER_TASKS))
 REVIEW_WALL_TIMEOUT = float(os.environ.get("REVIEW_WALL_TIMEOUT", "600"))
 KILLSWEEP_WALL_TIMEOUT = float(os.environ.get("KILLSWEEP_WALL_TIMEOUT", "3600"))
 # 扩大危害深挖刻意克制：轮数少、墙钟短，打不动就撤。
@@ -809,8 +847,10 @@ class TaskRunner:
             # 若先 await refill，worker 会整段空转，看板也像「卡死」。
             self._reap_workers()
             await self._reclaim_stale(session)
-            effective_cap = min(task.concurrency, WORKER_MAX_CONCURRENCY)
-            free = effective_cap - len(self._active_workers)
+            effective_cap = min(task.concurrency, _worker_limit())
+            # 同时受全局余量约束：否则多任务各自起满本任务并发，超出部分只会阻塞在
+            # 全局信号量上并顶着「启动中」占位。
+            free = min(effective_cap - len(self._active_workers), _global_worker_slots_free())
             for _ in range(max(0, free)):
                 target = await self._pop_queued(session)
                 if not target:
@@ -903,8 +943,8 @@ class TaskRunner:
             # task.concurrency 是用户在 UI 配的期望并发；worker 实际并发还受全局信号量
             # WORKER_MAX_CONCURRENCY 封顶。这里按两者取小来决定本轮 spawn 多少，避免多起
             # 的协程只是白白阻塞在 worker_sem.acquire()（表现为"配了 N 并发但没那么多在跑"）。
-            effective_cap = min(task.concurrency, WORKER_MAX_CONCURRENCY)
-            free = effective_cap - len(self._active_workers)
+            effective_cap = min(task.concurrency, _worker_limit())
+            free = min(effective_cap - len(self._active_workers), _global_worker_slots_free())
             for _ in range(max(0, free)):
                 target = await self._pop_queued(session)
                 if not target:
@@ -1360,12 +1400,14 @@ class TaskRunner:
         self._worker_cancel_events[target.id] = cancel_event
         t = asyncio.create_task(self._run_worker(task.id, target.id, target.url, cancel_event))
         self._active_workers[target.id] = t
+        _GLOBAL_WORKER_TASKS.add(t)   # 计入全局并发，供各任务派发时按全局余量收口
 
     def _reap_workers(self) -> None:
         done = [tid for tid, t in self._active_workers.items() if t.done()]
         for tid in done:
             task = self._active_workers.pop(tid, None)
             if task:
+                _GLOBAL_WORKER_TASKS.discard(task)
                 # 关键：worker 协程若异常死亡，绝不静默吞掉——记后端日志留痕，
                 # 否则又会出现「worker 挖到一半莫名其妙消失」且无从追查。
                 try:
@@ -2081,7 +2123,9 @@ class TaskRunner:
                 fofa_key = engine_cfg["key"]
                 fofa_base_url = engine_cfg["base_url"]
             if tgt:
-                tgt.status = "scanning"
+                # 这里不再直接置 scanning：全局并发位尚未拿到，排队等位的目标若标成
+                # scanning，看板会显示「启动中」而实际没有 worker 在跑。保持 _pop_queued
+                # 写入的 assigned，等 acquire 成功后再置 scanning（见下方）。
                 self._live[target_id]["score"] = tgt.priority_score
                 self._live[target_id]["score_reason"] = tgt.priority_reason
                 deepen_context = tgt.deepen_context or None
@@ -2212,13 +2256,23 @@ class TaskRunner:
             self._worker_last_activity.pop(target_id, None)
             async with SessionLocal() as s2:
                 tgt = await s2.get(Target, target_id)
-                if tgt is not None and tgt.status == "scanning":
+                if tgt is not None and tgt.status in ("assigned", "scanning"):
                     tgt.status = "queued"
                     tgt.assigned_worker = ""
                     tgt.heartbeat_at = None
                     tgt.last_error = f"等待 worker 并发位超时({WORKER_SEM_ACQUIRE_TIMEOUT:.0f}s)，已回队"
                     await s2.commit()
             return
+        # 真正拿到全局并发位后，才把目标标记成 scanning（此前保持 assigned）：
+        # 看板的「扫描中」因此只代表确有 worker 在跑。
+        try:
+            async with SessionLocal() as s3:
+                t3 = await s3.get(Target, target_id)
+                if t3 is not None and t3.status == "assigned":
+                    t3.status = "scanning"
+                    await s3.commit()
+        except Exception:
+            logger.warning("TaskRunner[%s] 置 scanning 失败 target=%s", self.task_id, target_id[:8])
         # 心跳放在拿到并发位之后再起：确保它的生命周期与 worker_future 完全对齐，
         # 任何一条退出路径都能在下方 finally 里把它取消，杜绝心跳协程泄漏。
         heartbeat_task = asyncio.create_task(self._heartbeat_target(target_id))

@@ -12,9 +12,10 @@
 collector 的轻量探活/评分不走这个池（见 collector.py 的独立 IO 池），避免一轮
 几十个探测请求瞬间榨干 agent 池。
 
-并发默认按机器规格自动档（尊重 Docker cgroup 的 CPU/内存限额）：
-大约 1C1G→3，2C4G→8，4C8G→12，8C16G→20，大机器顶 32。
-可用 AUTOHUNTER_WORKER_MAX_CONCURRENCY 显式覆盖（覆盖优先，跳过自动档）。
+worker 并发默认固定 20 个位（所有机器统一，便于二开测试与线上行为一致）。
+可用 AUTOHUNTER_WORKER_MAX_CONCURRENCY 显式覆盖；设成 "auto" 则回到按机器规格
+自动档（尊重 Docker cgroup 的 CPU/内存限额）：约 1C1G→3，2C4G→8，4C8G→12，
+8C16G→20，大机器顶 32。
 """
 from __future__ import annotations
 
@@ -153,10 +154,16 @@ def _auto_worker_base() -> int:
 DETECTED_CPUS = _detect_cpus()
 DETECTED_MEM_GIB = _detect_mem_gib()
 
-# worker 基准：env 显式给了就用 env，否则按机器规格自动定档。
-_WORKER_ENV = os.environ.get("AUTOHUNTER_WORKER_MAX_CONCURRENCY")
-_WORKER_BASE = _int_env("AUTOHUNTER_WORKER_MAX_CONCURRENCY", _auto_worker_base()) \
-    if _WORKER_ENV else _auto_worker_base()
+# worker 基准：默认固定 20 个并发位，所有机器一致（WSL 二开环境与云服务器行为对齐）。
+# 覆盖优先级：env 数字 > env "auto"（按机器规格自动档）> 默认 20。
+DEFAULT_WORKER_CONCURRENCY = 20
+_WORKER_ENV = (os.environ.get("AUTOHUNTER_WORKER_MAX_CONCURRENCY") or "").strip()
+if not _WORKER_ENV:
+    _WORKER_BASE = DEFAULT_WORKER_CONCURRENCY
+elif _WORKER_ENV.lower() == "auto":
+    _WORKER_BASE = _auto_worker_base()
+else:
+    _WORKER_BASE = _int_env("AUTOHUNTER_WORKER_MAX_CONCURRENCY", DEFAULT_WORKER_CONCURRENCY)
 
 # 各类 agent 并发上限：worker 为主，其余按固定比例从 worker 基准推导，
 # 保持 worker:review:killsweep:escalation:assistant ≈ 6:2:1.5:1:1.5。
@@ -229,6 +236,49 @@ def agent_semaphore(kind: str) -> asyncio.Semaphore:
         sem = asyncio.Semaphore(_SEM_LIMITS.get(kind, 1))
         _SEMAPHORES[kind] = sem
     return sem
+
+
+def _set_sem_limit_now(kind: str, limit: int) -> int:
+    """把某类信号量的并发上限就地调成 limit，返回实际生效值。
+
+    asyncio.Semaphore 内部只有「剩余额度 _value」，所以按「在用量不变」换算：
+        in_use    = 旧上限 - 当前剩余
+        new_value = 新上限 - in_use（不足 0 置 0，等在跑的 worker 结束后 release 自然回升）
+    不重建信号量：等待中的协程已挂在旧对象上，重建会让它们永远等不到。
+    """
+    sem = agent_semaphore(kind)
+    # 钳制到 1..32：与历史自动档硬上限、设置页输入框上限保持一致，避免误填把池子撑爆
+    limit = max(1, min(int(limit), 32))
+    old_limit = int(_SEM_LIMITS.get(kind, limit))
+    value = getattr(sem, "_value", None)
+    if not isinstance(value, int):
+        _SEM_LIMITS[kind] = limit
+        return limit
+    in_use = old_limit - value
+    sem._value = max(0, limit - in_use)
+    _SEM_LIMITS[kind] = limit
+    # 提高上限后唤醒等待者重新竞争（多唤是安全的：被唤醒者会再检查一次额度）
+    wake = getattr(sem, "_wake_up_first", None) or getattr(sem, "_wake_up_next", None)
+    if callable(wake):
+        for _ in range(limit):
+            try:
+                wake()
+            except Exception:
+                break
+    return limit
+
+
+def worker_limit() -> int:
+    """当前全局 worker 并发位（可能已被设置页改过）。"""
+    return WORKER_MAX_CONCURRENCY
+
+
+def set_worker_limit(limit: int) -> int:
+    """运行时调整全局 worker 并发位，返回生效值。设置页保存后调用。"""
+    global WORKER_MAX_CONCURRENCY
+    applied = _set_sem_limit_now("worker", limit)
+    WORKER_MAX_CONCURRENCY = applied
+    return applied
 
 
 def shutdown_agent_executor() -> None:

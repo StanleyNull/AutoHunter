@@ -1334,6 +1334,67 @@ main {
 .settings-grid .full {
   grid-column: 1 / -1;
 }
+/* 全局 worker 并发位：实时占用标记 */
+.slots-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 3px 9px;
+  font-size: 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.slots-live b {
+  color: var(--ink);
+  font-size: 13px;
+}
+.slots-live em {
+  font-style: normal;
+  color: var(--ok, #2ea36b);
+}
+.slots-live.busy {
+  border-color: var(--accent);
+}
+.slots-live.busy b {
+  color: var(--accent);
+}
+
+/* 全局 worker 并发位：数字输入 + 一排预设按钮 */
+.slots-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.slots-row input[type="number"] {
+  width: 84px;
+  flex: none;
+}
+.slots-row .preset {
+  min-width: 44px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--ink);
+  cursor: pointer;
+  transition: background .15s var(--ease, ease), border-color .15s var(--ease, ease);
+}
+.slots-row .preset:hover {
+  border-color: var(--accent);
+}
+.slots-row .preset.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
 .field-hint {
   margin: -4px 0 0;
   font-size: 12px;

@@ -122,6 +122,9 @@ function pollHealth() {
   }, 3000);
 }
 
+// 全局 worker 并发位的快速预设（按常见机器规格给的建议值）
+const WORKER_SLOT_PRESETS = [8, 12, 16, 20, 24, 32];
+
 const form = reactive({
   base_url: "",
   api_key: "",
@@ -140,6 +143,8 @@ const form = reactive({
   default_engine: "fofa",
   engines: {},
   available_engines: [],
+  worker_slots: 20,
+  worker_pool: { limit: 0, in_use: 0, free: 0 },
   concurrency: 3,
   deepen_cap: 2,
   skip_score_threshold: -10,
@@ -576,6 +581,8 @@ async function load() {
       nextEngines.fofa.base_url = s.fofa.base_url;
     }
     form.engines = nextEngines;
+    form.worker_slots = s.defaults?.worker_slots ?? 20;
+    form.worker_pool = s.defaults?.worker_pool || { limit: 0, in_use: 0, free: 0 };
     form.concurrency = s.defaults?.concurrency ?? 3;
     form.deepen_cap = s.defaults?.deepen_cap ?? 2;
     form.skip_score_threshold = s.defaults?.skip_score_threshold ?? -10;
@@ -653,6 +660,7 @@ async function save({ silent = false } = {}) {
       },
       engines: {},
       defaults: {
+        worker_slots: Number(form.worker_slots),
         concurrency: Number(form.concurrency),
         deepen_cap: Number(form.deepen_cap),
         skip_score_threshold: Number(form.skip_score_threshold),
@@ -701,6 +709,8 @@ async function save({ silent = false } = {}) {
       if (cur.display_name) form.engines[name].display_name = cur.display_name;
     }
     form.default_engine = s.defaults?.engine || form.default_engine;
+    if (s.defaults?.worker_slots) form.worker_slots = s.defaults.worker_slots;
+    if (s.defaults?.worker_pool) form.worker_pool = s.defaults.worker_pool;
     // 关键：禁止 loadLlmProviders 整表替换；就地合并，不强制改写选中索引（用户飞行中换端点不被抢回）
     if (llmMode.value === "pool") {
       mergeProvidersAfterSave(s.llm?.providers || [], clearedKeyIndexes);
@@ -1359,7 +1369,29 @@ async function runCleanup() {
             <small>新任务创建时的保守默认值</small>
           </legend>
           <div class="settings-grid">
-            <label>新建任务默认并发 <input v-model="form.concurrency" type="number" min="1" max="32" /></label>
+            <label class="full">全局 worker 并发位（所有任务共享）
+      <span class="slots-live" :class="{ busy: form.worker_pool.in_use > 0 }">
+        实时占用 <b>{{ form.worker_pool.in_use }}</b> / {{ form.worker_slots }}
+        <em v-if="form.worker_pool.free > 0">空闲 {{ form.worker_pool.free }}</em>
+      </span>
+      <div class="slots-row">
+        <input v-model.number="form.worker_slots" type="number" min="1" max="32" />
+        <button
+          v-for="n in WORKER_SLOT_PRESETS"
+          :key="n"
+          type="button"
+          class="preset"
+          :class="{ active: Number(form.worker_slots) === n }"
+          @click="form.worker_slots = n"
+        >{{ n }}</button>
+      </div>
+    </label>
+    <p class="field-hint full">
+      同时最多跑多少个 worker。所有任务共用这一池，任务自己的并发会被它封顶——池满时目标留在队列里排队，
+      不会再出现「显示启动中却没有 worker 在跑」。保存后立即生效，不用重启。
+      参考：2C4G 用 8，4C8G 用 12，8C16G 用 20；本机默认 20。
+    </p>
+    <label>新建任务默认并发 <input v-model="form.concurrency" type="number" min="1" max="32" /></label>
             <label>新建任务默认深挖次数 <input v-model="form.deepen_cap" type="number" min="0" max="10" /></label>
             <p class="field-hint full">同一目标被打回深挖的最大次数（人工 + AI 审核 + 自动 deepen_lead 合计）。默认 2，范围 0–10；0 表示关闭回炉。</p>
             <label>低分跳过阈值

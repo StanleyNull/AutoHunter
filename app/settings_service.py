@@ -232,13 +232,43 @@ def _env_engines() -> dict[str, Any]:
 
 
 def _env_defaults() -> dict[str, Any]:
+    try:
+        from app.agent_runtime import _WORKER_BASE as _boot_slots
+    except Exception:
+        _boot_slots = 20
     return {
+        # 全局 worker 并发位（所有任务共享）：默认取 agent_runtime 的启动值（代码默认 20，env 可覆盖）
+        "worker_slots": int(_boot_slots),
         "concurrency": 3,
         "deepen_cap": 2,
         "skip_score_threshold": float(os.environ.get("SKIP_SCORE_THRESHOLD", "-10")),
         "worker_prompt_version": normalize_worker_prompt_version(os.environ.get("WORKER_PROMPT_VERSION", "legacy")),
         "engine": os.environ.get("SEARCH_ENGINE", get_default_engine()),
     }
+
+
+def _worker_pool_snapshot() -> dict:
+    """全局 worker 池实时占用（失败时返回空值，不影响设置读取）。"""
+    try:
+        from app.orchestrator import worker_pool_snapshot
+        return worker_pool_snapshot()
+    except Exception:
+        return {"limit": 0, "in_use": 0, "free": 0}
+
+
+def _applied_worker_slots() -> int:
+    """服务进程内当前生效的 worker 并发位。"""
+    try:
+        from app.agent_runtime import WORKER_MAX_CONCURRENCY as _now
+        return int(_now)
+    except Exception:
+        return 0
+
+
+def set_worker_limit(limit: int) -> int:
+    """运行时调整全局 worker 并发位（设置页保存后调用），返回实际生效值。"""
+    from app.agent_runtime import set_worker_limit as _apply
+    return _apply(limit)
 
 
 def _merge_section(stored: dict, env: dict) -> dict[str, Any]:
@@ -518,6 +548,11 @@ def public_settings_view() -> dict[str, Any]:
         },
         "engines": engines_view,
         "defaults": {
+            "worker_slots": int(defaults.get("worker_slots") or 20),
+            # 服务进程里此刻真正生效的并发位（便于前端显示 / 排查配置是否落地）
+            "worker_slots_applied": _applied_worker_slots(),
+            # 实时占用：限制的是「同时在跑的 worker 数」，排队目标不计入
+            "worker_pool": _worker_pool_snapshot(),
             "concurrency": int(defaults.get("concurrency") or 3),
             "deepen_cap": clamp_deepen_cap(defaults.get("deepen_cap")),
             "skip_score_threshold": float(defaults.get("skip_score_threshold", -10)),
@@ -546,6 +581,13 @@ async def refresh_cache(session: AsyncSession) -> SystemSettings:
         "ui": dict(row.ui or {}),
         "updated_at": to_cst_iso(row.updated_at),
     }
+    # 启动/重载时应用持久化的全局并发位（无存储值时保持 agent_runtime 的默认/ env）
+    stored_slots = (_cache.get("defaults") or {}).get("worker_slots")
+    if stored_slots:
+        try:
+            set_worker_limit(int(stored_slots))
+        except (TypeError, ValueError):
+            pass
     return row
 
 
@@ -646,6 +688,13 @@ async def update_settings(session: AsyncSession, payload: dict[str, Any]) -> dic
                     continue
             elif k == "deepen_cap":
                 defaults[k] = clamp_deepen_cap(v)
+            elif k == "worker_slots":
+                # 全局 worker 并发位：落库后立刻对运行中的信号量生效，不必重启
+                try:
+                    applied = set_worker_limit(int(v))
+                except (TypeError, ValueError):
+                    continue
+                defaults[k] = applied
             else:
                 defaults[k] = v
         row.defaults = defaults
