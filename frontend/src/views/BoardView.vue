@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, onUnmounted, computed, watch, nextTick } from "vue";
+import { ref, shallowRef, triggerRef, onMounted, onUnmounted, computed, watch, nextTick } from "vue";
 import { api, wsUrl, authRoleRef, authReadyRef, loadAuthRole } from "../api.js";
 import { copyText, formatLlmErrorCopy, isLlmErrorEvent } from "../clipboard.js";
 import { effectiveSeverity, buildReportMd, buildEdusrcToolReport } from "../report.js";
@@ -63,7 +63,11 @@ const LIST_TABS = new Set(["review", "submit", "killsweep", "rejected", "archive
 // 记录哪些列表 tab 已经加载过数据：首屏只拉看板，列表按需加载；后台只刷新看过的列表。
 const loadedTabs = ref(new Set());
 // 内存中按 target 聚合的实时轨迹（WS 推送），配合落库 trace API 做回放。
-const liveTraceByTarget = ref({});
+// 轨迹缓存用 shallowRef：内容原地追加，避免每条事件都整表复制（目标数上万时是 O(n)/事件）
+// 目标数不设上限时，长会话下会按 目标数×300 条 持续膨胀，GC 压力会让整页越来越迟钝。
+const liveTraceByTarget = shallowRef({});
+const MAX_TRACE_TARGETS = 400;
+const traceTargetOrder = [];   // 目标首次出现顺序，用于淘汰最久未更新的目标
 
 function toast(m) { toastMsg.value = m; setTimeout(() => (toastMsg.value = ""), 2200); }
 
@@ -77,11 +81,14 @@ function isListTab(t) {
   return LIST_TABS.has(t);
 }
 
+const TAB_STALE_MS = 30000;
+const tabLoadedAt = new Map();   // 非响应式：仅用于判断切回时要不要补拉
 function markTabLoaded(t) {
   if (!isListTab(t)) return;
   const next = new Set(loadedTabs.value);
   next.add(t);
   loadedTabs.value = next;
+  tabLoadedAt.set(t, Date.now());
 }
 
 async function loadTask() {
@@ -91,7 +98,8 @@ async function loadTask() {
 }
 async function loadQueue() {
   const id = props.id;
-  const rows = await api.reviewQueue(id);
+  // enrich:0 —— 列表不显示归属证明，跳过 DNS + ip138 解析（有 0.45s 限流，27 行要 20s 以上）
+  const rows = await api.reviewQueue(id, undefined, { enrich: 0 });
   if (id === props.id) queue.value = rows.map(withSearchCache);
 }
 async function loadSubmit(opts = {}) {
@@ -121,7 +129,7 @@ async function loadKillsweeps() {
 }
 async function loadRejected() {
   const id = props.id;
-  const rows = await api.rejectedList(id);
+  const rows = await api.rejectedList(id, undefined, { enrich: 0 });
   if (id === props.id) rejectedItems.value = rows.map(withSearchCache);
 }
 async function loadArchived(opts = {}) {
@@ -155,7 +163,9 @@ async function refreshAll(opts = {}) {
   const includeCurrent = opts.includeCurrent !== false;
   if (background) refreshing.value = true;
   try {
-    const tabs = new Set([...loadedTabs.value].filter(isListTab));
+    // 后台轮询只刷当前可见 tab：把已打开的 5 个列表一起重拉，单次合计约 1.3MB 并重渲染 100+ 行，
+    // 实测会造成 0.8–1.3s 的偶发卡顿尖峰。其余列表改为切回时按需补鲜（见 watch(tab)）。
+    const tabs = new Set(background ? [] : [...loadedTabs.value].filter(isListTab));
     if (includeCurrent && isListTab(tab.value)) tabs.add(tab.value);
     const jobs = [];
     if (includeTask) jobs.push(loadTask());
@@ -181,14 +191,21 @@ function shouldRefreshTab(t) {
   return tab.value === t || loadedTabs.value.has(t);
 }
 
+const EVENT_REFRESH_MIN_GAP_MS = 1200;
+let lastEventRefreshAt = 0;
 function scheduleEventRefresh(ev) {
   eventRefreshPending = ev;
   clearTimeout(eventRefreshTimer);
+  // 防抖之外再加最小间隔：worker_* 类事件峰值可达每秒 8 条，逐条刷新会把主线程与网络占满，
+  // 表现为「点什么都卡」。看板另有 2.5s 轮询兜底，无需每条事件都拉一次。
+  const elapsed = Date.now() - lastEventRefreshAt;
+  const wait = Math.max(280, EVENT_REFRESH_MIN_GAP_MS - elapsed);
   eventRefreshTimer = setTimeout(() => {
     const pending = eventRefreshPending;
     eventRefreshPending = null;
+    lastEventRefreshAt = Date.now();
     if (pending) refreshFromEvent(pending);
-  }, 280);
+  }, wait);
 }
 
 async function refreshFromEvent(ev) {
@@ -240,6 +257,7 @@ function resetTaskState(full = true) {
   liveEscalations.value = [];
   boardReady.value = false;
   liveTraceByTarget.value = {};
+  traceTargetOrder.length = 0;
   expandedEventKeys.value = new Set();
   streamDetailLoading.value = {};
   siteCollab.value = null;
@@ -414,8 +432,21 @@ function prependStreamEvent(item) {
 function pushLiveTrace(ev) {
   const tid = ev.target_id;
   if (!tid || !TRACE_KINDS.has(ev.kind || "")) return;
-  const map = { ...liveTraceByTarget.value };
-  const list = [...(map[tid] || [])];
+  const map = liveTraceByTarget.value;
+  let list = map[tid];
+  if (!list) {
+    list = map[tid] = [];
+    traceTargetOrder.push(tid);
+    const overflow = traceTargetOrder.length - MAX_TRACE_TARGETS;
+    if (overflow > 0) {
+      const viewing = traceWorker.value?.target_id;
+      const dropped = traceTargetOrder.splice(0, overflow);
+      for (const d of dropped) {
+        if (d === viewing) { traceTargetOrder.push(d); continue; }   // 正在看的那个保留
+        delete map[d];
+      }
+    }
+  }
   // 兜底：万一某条实时事件没带 ts，落地为「收到时刻」的固定时间，
   // 避免缺失时间导致所有行都显示当前时间、且每次刷新一起变。
   const item = { ...ev, ts: ev.ts || new Date().toISOString(), _text: fmtEvent(ev) || ev.kind, _uid: ++_traceUid };
@@ -426,10 +457,11 @@ function pushLiveTrace(ev) {
   }
   list.push(item);
   if (list.length > 300) list.splice(0, list.length - 300);
-  map[tid] = list;
-  liveTraceByTarget.value = map;
   if (traceOpen.value && traceWorker.value?.target_id === tid) {
     traceEvents.value = [...list].reverse();
+  } else if (DETAIL_KINDS.has(ev.kind || "")) {
+    // 展开行展示的就是 DETAIL_KINDS，只有这类事件需要通知重渲染
+    triggerRef(liveTraceByTarget);
   }
 }
 
@@ -484,7 +516,8 @@ async function toggleEventExpand(ev, i) {
       merged.push(e._uid != null ? e : { ...e, _uid: ++_traceUid });
     }
     merged.sort((a, b) => evEpoch(a) - evEpoch(b));
-    liveTraceByTarget.value = { ...liveTraceByTarget.value, [tid]: merged };
+    liveTraceByTarget.value[tid] = merged;
+    triggerRef(liveTraceByTarget);
   } catch {
     /* 展开区显示空态即可 */
   } finally {
@@ -835,10 +868,10 @@ watch(() => task.value?.status, () => {
 });
 
 watch(tab, (t) => {
-  // 已加载过的 tab 直接用内存数据；未打开过的列表按需补拉一次。
-  // 数据新鲜度由 WebSocket 事件后台刷新 + 后台轮询(refreshAll)保证。
+  // 未打开过的列表按需补拉一次；已加载但超过 TAB_STALE_MS 未更新的，切回时补一次。
+  // 这样轮询只需刷当前页，既不会周期性整页重拉，也不会切回看到过期数据。
   if (t === "board") return;
-  if (loadedTabs.value.has(t)) return;
+  if (loadedTabs.value.has(t) && Date.now() - (tabLoadedAt.get(t) || 0) < TAB_STALE_MS) return;
   loadTabData(t);
 });
 
@@ -934,10 +967,8 @@ async function openWorkerTrace(w) {
     }
     merged.sort((a, b) => evEpoch(a) - evEpoch(b));   // 稳定时间序（数值比较，不受 tz/精度影响）
     traceEvents.value = [...merged].reverse();          // 展示为最新在上
-    liveTraceByTarget.value = {
-      ...liveTraceByTarget.value,
-      [w.target_id]: merged,                            // 缓存保持时间正序，供实时追加
-    };
+    liveTraceByTarget.value[w.target_id] = merged;      // 缓存保持时间正序，供实时追加
+    triggerRef(liveTraceByTarget);
   } catch (e) {
     if (!traceEvents.value.length) toast(`加载轨迹失败：${e?.message || e}`);
   } finally {

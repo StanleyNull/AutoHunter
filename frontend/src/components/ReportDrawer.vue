@@ -35,7 +35,15 @@ const isEnterprise = computed(() => props.srcType === "enterprise");
 
 watch(() => props.findingId, async (id) => {
   if (!id) { f.value = null; return; }
-  f.value = await api.finding(id);
+  // 先拿不含归属解析的版本：归属要走 DNS + ip138（0.45s 限流），会让抽屉空等 2 秒以上。
+  f.value = await api.finding(id, { enrich: 0 });
+  const quick = f.value;
+  if (!quick.owner_proof || !quick.edu_school) {
+    // 后台补拉完整版，拿到后原地替换；期间抽屉已可正常阅读
+    api.finding(id).then((full) => {
+      if (id === props.findingId) f.value = full;
+    }).catch(() => {});
+  }
   const rv = f.value.review || {};
   const e = rv.user_edits || {};
   edit.value = {
@@ -92,7 +100,7 @@ async function saveEdits() {
       poc: edit.value.poc,
     };
     await api.userReview(f.value.id, { user_edits, user_severity: userSeverity.value, user_notes: userNotes.value });
-    f.value = await api.finding(f.value.id);
+    f.value = await api.finding(f.value.id, { enrich: 0 });
     editing.value = false;
     emit("toast", "已保存修改");
     emit("updated");

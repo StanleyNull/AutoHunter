@@ -300,7 +300,8 @@ export const api = {
     req("GET", `/api/tasks/${id}/review-queue${qs({ q, ...opts })}`),
   submitList: (id, submitted, q, opts = {}) =>
     req("GET", `/api/tasks/${id}/submit-list${qs({ submitted, q, ...opts })}`),
-  rejectedList: (id, q) => req("GET", `/api/tasks/${id}/rejected${qs({ q })}`),
+  rejectedList: (id, q, opts = {}) =>
+    req("GET", `/api/tasks/${id}/rejected${qs({ q, ...opts })}`),
   archivedList: (id, q, opts = {}) => req("GET", `/api/tasks/${id}/archived${qs({ q, ...opts })}`),
   restoreArchived: (id) => req("POST", `/api/results/${id}/restore`),
   listTaskHosts: (taskId, opts = {}) =>
@@ -317,7 +318,7 @@ export const api = {
     req("POST", `/api/tasks/${taskId}/killsweeps/${killsweepId}/invalidate`, { reason }),
   retryKillsweep: (taskId, killsweepId) =>
     req("POST", `/api/tasks/${taskId}/killsweeps/${killsweepId}/retry`),
-  finding: (id) => req("GET", `/api/findings/${id}`),
+  finding: (id, opts = {}) => req("GET", `/api/findings/${id}${qs(opts)}`),
   reportAssistantStream: (id, message, onEvent, signal) =>
     streamSSE(`/api/findings/${id}/assistant/stream`, { message }, onEvent, false, signal),
   userReview: (id, data) => req("PATCH", `/api/results/${id}`, data),

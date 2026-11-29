@@ -95,7 +95,7 @@ def _matches_query(data: dict, q: str | None) -> bool:
     return needle in haystack
 
 
-async def _paginated_finding_list(session, q, search, compact, limit, offset, *, post=None):
+async def _paginated_finding_list(session, q, search, compact, limit, offset, *, post=None, enrich=True):
     """统一列表：compact + 分页 + 全文搜索（与 submit_list/archived_list 同款语义）。
 
     默认（limit=0、compact=False）保持向后兼容：返回裸 list、全字段。量大时可传
@@ -118,12 +118,15 @@ async def _paginated_finding_list(session, q, search, compact, limit, offset, *,
         out = [d for d in out if _matches_query(d, search)]
         if limit:
             out = out[offset:offset + limit + 1]
+    # enrich=False 供列表页使用：归属解析要走 DNS + ip138，且 ip138 有 0.45s 限流，
+    # 27 行就要 20 秒以上（实测 review-queue 26s）。列表行不显示归属证明，
+    # 详情/导出才需要，因此由调用方按需开启。
     if limit:
         page = out[:limit]
-        if not compact:
+        if not compact and enrich:
             await _enrich_findings_owner(page)
         return {"items": page, "has_more": len(out) > limit, "limit": limit, "offset": offset}
-    if not compact:
+    if not compact and enrich:
         await _enrich_findings_owner(out)
     return out
 
@@ -305,14 +308,16 @@ async def deepen_list(task_id: str, search: Optional[str] = Query(None, alias="q
 
 
 @router.get("/findings/{finding_id}")
-async def get_finding(finding_id: str, session: AsyncSession = Depends(get_session)):
+async def get_finding(finding_id: str, enrich: bool = Query(True),
+                      session: AsyncSession = Depends(get_session)):
     f = await session.get(Finding, finding_id)
     if not f:
         raise HTTPException(404, "漏洞不存在")
     r = (await session.execute(select(Review).where(Review.finding_id == f.id))).scalar_one_or_none()
     d = _finding_dict(f, r)
     # 详情补全归属 + 证明（列表只读缓存；这里允许 DNS + ip138）
-    if not d.get("owner_proof") or not d.get("edu_school"):
+    # enrich=False：先秒回正文，归属证明由前端随后单独补拉（该项要走 DNS + ip138，有 0.45s 限流）
+    if enrich and (not d.get("owner_proof") or not d.get("edu_school")):
         _apply_owner_info(d, await _resolve_edu_school_async(f.target_url))
     return d
 
@@ -320,6 +325,7 @@ async def get_finding(finding_id: str, session: AsyncSession = Depends(get_sessi
 @router.get("/tasks/{task_id}/review-queue")
 async def user_review_queue(task_id: str, search: Optional[str] = Query(None, alias="q"),
                             compact: bool = Query(False),
+                            enrich: bool = Query(True),
                             limit: int = Query(0, ge=0, le=500),
                             offset: int = Query(0, ge=0),
                             session: AsyncSession = Depends(get_session)):
@@ -327,7 +333,7 @@ async def user_review_queue(task_id: str, search: Optional[str] = Query(None, al
     q = select(Finding, Review).join(Review, Review.finding_id == Finding.id).where(
         Finding.task_id == task_id, Review.verdict == "accepted", Review.user_status == "pending"
     ).order_by(Review.score.desc())
-    return await _paginated_finding_list(session, q, search, compact, limit, offset)
+    return await _paginated_finding_list(session, q, search, compact, limit, offset, enrich=enrich)
 
 
 @router.get("/tasks/{task_id}/submit-list")
@@ -364,6 +370,7 @@ async def submit_list(task_id: str, submitted: Optional[bool] = None,
 @router.get("/tasks/{task_id}/rejected")
 async def rejected_list(task_id: str, search: Optional[str] = Query(None, alias="q"),
                         compact: bool = Query(False),
+                        enrich: bool = Query(True),
                         limit: int = Query(0, ge=0, le=500),
                         offset: int = Query(0, ge=0),
                         session: AsyncSession = Depends(get_session)):
@@ -371,7 +378,7 @@ async def rejected_list(task_id: str, search: Optional[str] = Query(None, alias=
     q = select(Finding, Review).join(Review, Review.finding_id == Finding.id).where(
         Finding.task_id == task_id, Review.user_status == "rejected"
     ).order_by(Review.user_reviewed_at.desc().nullslast(), Review.score.desc())
-    return await _paginated_finding_list(session, q, search, compact, limit, offset)
+    return await _paginated_finding_list(session, q, search, compact, limit, offset, enrich=enrich)
 
 
 @router.get("/tasks/{task_id}/archived")
