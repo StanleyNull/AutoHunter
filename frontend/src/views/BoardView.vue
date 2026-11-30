@@ -1350,6 +1350,45 @@ function _pickAsset(src, keys) {
   }
   return out;
 }
+// ── 待挖域名列表：真正会派发 worker 的目标（queued / scanning）──────────────
+const willScanOpen = ref(false);
+const willScanLoading = ref(false);
+const willScanHosts = ref([]);   // {host, target_count, status, url, school}
+const willScanError = ref("");
+
+async function loadWillScan() {
+  if (willScanLoading.value) return;
+  willScanLoading.value = true;
+  willScanError.value = "";
+  try {
+    const rows = await api.listTaskHosts(props.id, { checked_only: 0, limit: 2000 });
+    willScanHosts.value = (rows || [])
+      .filter((r) => r.status === "queued" || r.status === "scanning")
+      .sort((a, b) => b.target_count - a.target_count || a.host.localeCompare(b.host));
+  } catch (e) {
+    willScanError.value = String(e?.message || e);
+    willScanHosts.value = [];
+  } finally {
+    willScanLoading.value = false;
+  }
+}
+function openWillScan() {
+  willScanOpen.value = true;
+  loadWillScan();
+}
+function closeWillScan() {
+  willScanOpen.value = false;
+}
+async function copyWillScan() {
+  const text = willScanHosts.value.map((h) => h.host).join("\n");
+  try {
+    await copyText(text);
+    toast(`已复制 ${willScanHosts.value.length} 个域名`);
+  } catch (e) {
+    toast(`复制失败：${e?.message || e}`);
+  }
+}
+
 const assetBreakdown = computed(() => {
   const src = stats.value?.assets || {};
   const statusItems = _pickAsset(src, STATUS_KEYS);
@@ -1835,6 +1874,9 @@ function parseEventTs(ts) {
       >{{ a.label }} <b>{{ a.count }}</b></span>
       <span v-if="assetBreakdown.stubItems.length" class="asset-sep"></span>
       <span v-if="assetBreakdown.stubItems.length" class="asset-title sub">其中标题是默认页/空壳</span>
+      <button type="button" class="filter-chip will-scan-btn" @click="openWillScan">
+        待挖域名 <b>{{ stats.queued ?? 0 }}</b>
+      </button>
       <span
         v-for="a in assetBreakdown.stubItems"
         :key="a.key"
@@ -2280,6 +2322,34 @@ function parseEventTs(ts) {
       <button v-if="archivedHasMore" class="load-more" @click="loadMoreArchived" :disabled="archivedLoading">
         {{ archivedLoading ? "加载中..." : "加载更多未采纳漏洞" }}
       </button>
+    </div>
+
+    <!-- 待挖域名抽屉：真正会派发 worker 的目标 -->
+    <div v-if="willScanOpen" class="drawer-mask trace-mask" @click.self="closeWillScan">
+      <aside class="drawer open will-scan-drawer" role="dialog" aria-modal="true">
+        <div class="drawer-content">
+          <header class="trace-head">
+            <div class="trace-head-main">
+              <div class="eyebrow"><span class="trace-live" :class="{ off: willScanLoading }"></span>WILL SCAN</div>
+              <h3>待挖域名 {{ willScanHosts.length }} 个</h3>
+              <p class="trace-meta">queued / scanning 状态的目标，按目标数排序；有空闲 worker 时会按优先级派发</p>
+            </div>
+            <span class="grow"></span>
+            <button class="copy" type="button" :disabled="!willScanHosts.length" @click="copyWillScan">复制域名清单</button>
+            <button class="close" @click="closeWillScan">×</button>
+          </header>
+          <div v-if="willScanError" class="empty sm">加载失败：{{ willScanError }}</div>
+          <div v-else-if="willScanLoading" class="empty sm">加载中…</div>
+          <div v-else-if="!willScanHosts.length" class="empty sm">当前没有待挖目标——队列已被挖空，或采集器已停止补充。</div>
+          <ul v-else class="will-scan-list">
+            <li v-for="h in willScanHosts" :key="h.host" class="ws-row">
+              <code class="ws-host">{{ h.host }}</code>
+              <span class="ws-badge" :class="h.status">{{ h.status === "scanning" ? "扫描中" : "排队中" }}</span>
+              <span class="ws-count">{{ h.target_count }} 目标</span>
+            </li>
+          </ul>
+        </div>
+      </aside>
     </div>
 
     <ReportDrawer :finding-id="drawerId" :mode="drawerMode" :src-type="task.src_type"
