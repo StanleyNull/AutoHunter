@@ -304,6 +304,7 @@ export const api = {
     req("GET", `/api/tasks/${id}/rejected${qs({ q, ...opts })}`),
   archivedList: (id, q, opts = {}) => req("GET", `/api/tasks/${id}/archived${qs({ q, ...opts })}`),
   restoreArchived: (id) => req("POST", `/api/results/${id}/restore`),
+  hostsSummary: (taskId) => req("GET", `/api/tasks/${taskId}/hosts/summary`),
   listTaskHosts: (taskId, opts = {}) =>
     req("GET", `/api/tasks/${taskId}/hosts${qs(opts)}`),
   skipTarget: (taskId, targetId) => req("POST", `/api/tasks/${taskId}/targets/${targetId}/skip`),

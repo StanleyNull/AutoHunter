@@ -764,6 +764,8 @@ async function loadBoard() {
       if (b.llm_usage) task.value.llm_usage = b.llm_usage;
       if (b.engine_usage) task.value.engine_usage = b.engine_usage;
     }
+    // 待挖域名/目标数随看板一起刷新（轻量聚合，单次一条 SQL）
+    loadWillScanSummary();
     if (!events.value.length && b.events?.length) {
       const existingByKey = new Map(events.value.map((e) => [streamEventStableKey(e), e]));
       events.value = b.events
@@ -1351,6 +1353,15 @@ function _pickAsset(src, keys) {
   return out;
 }
 // ── 待挖域名列表：真正会派发 worker 的目标（queued / scanning）──────────────
+// 待挖规模汇总（域名数/目标数），与抽屉同口径，随看板刷新
+const willScanSummary = ref({ hosts: 0, targets: 0, scanning_targets: 0 });
+async function loadWillScanSummary() {
+  try {
+    willScanSummary.value = await api.hostsSummary(props.id);
+  } catch {
+    willScanSummary.value = { hosts: 0, targets: 0, scanning_targets: 0 };
+  }
+}
 const willScanOpen = ref(false);
 const willScanLoading = ref(false);
 const willScanHosts = ref([]);   // {host, target_count, status, url, school}
@@ -1361,7 +1372,8 @@ async function loadWillScan() {
   willScanLoading.value = true;
   willScanError.value = "";
   try {
-    const rows = await api.listTaskHosts(props.id, { checked_only: 0, limit: 2000 });
+    // will_scan=1：SQL 层只取 queued/assigned/scanning，避免 2000 条 host 上限导致漏掉待挖域名
+    const rows = await api.listTaskHosts(props.id, { will_scan: 1, checked_only: 0, limit: 2000 });
     willScanHosts.value = (rows || [])
       .filter((r) => r.status === "queued" || r.status === "scanning")
       .sort((a, b) => b.target_count - a.target_count || a.host.localeCompare(b.host));
@@ -1874,8 +1886,13 @@ function parseEventTs(ts) {
       >{{ a.label }} <b>{{ a.count }}</b></span>
       <span v-if="assetBreakdown.stubItems.length" class="asset-sep"></span>
       <span v-if="assetBreakdown.stubItems.length" class="asset-title sub">其中标题是默认页/空壳</span>
-      <button type="button" class="filter-chip will-scan-btn" @click="openWillScan">
-        待挖域名 <b>{{ stats.queued ?? 0 }}</b>
+      <button
+        type="button"
+        class="filter-chip will-scan-btn"
+        :title="`${willScanSummary.hosts} 个域名、${willScanSummary.targets} 个目标待挖（其中 ${willScanSummary.scanning_targets} 个正在扫描）`"
+        @click="openWillScan"
+      >
+        待挖域名 <b>{{ willScanSummary.hosts }}</b>
       </button>
       <span
         v-for="a in assetBreakdown.stubItems"
@@ -2331,8 +2348,13 @@ function parseEventTs(ts) {
           <header class="trace-head">
             <div class="trace-head-main">
               <div class="eyebrow"><span class="trace-live" :class="{ off: willScanLoading }"></span>WILL SCAN</div>
-              <h3>待挖域名 {{ willScanHosts.length }} 个</h3>
-              <p class="trace-meta">queued / scanning 状态的目标，按目标数排序；有空闲 worker 时会按优先级派发</p>
+              <h3>
+                待挖域名 {{ willScanHosts.length }} 个
+                <small class="ws-sub">· {{ willScanSummary.targets }} 个目标</small>
+              </h3>
+              <p class="trace-meta">
+                queued / scanning 状态的目标按域名归并；有空闲 worker 时按优先级派发
+              </p>
             </div>
             <span class="grow"></span>
             <button class="copy" type="button" :disabled="!willScanHosts.length" @click="copyWillScan">复制域名清单</button>

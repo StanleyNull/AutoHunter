@@ -1205,20 +1205,27 @@ async def list_hosts(
     task_id: str,
     request: Request,
     checked_only: bool = True,
+    will_scan: bool = False,
     limit: int = 500,
     session: AsyncSession = Depends(get_session),
 ):
-    """按独立网站聚合目标。默认只返回已扫完（无待跑/待深挖）的站。"""
+    """按独立网站聚合目标。默认只返回已扫完（无待跑/待深挖）的站。
+
+    will_scan=True：只取 queued/assigned/scanning 的目标（即「会派发 worker」的），
+    且过滤放在 SQL 层——否则先按全体 host 截断 2000 条再过滤，会漏掉真正的待挖域名
+    （6715 个目标时抽屉只显示 21 个，而实际有 49 个）。
+    """
     task = await session.get(Task, task_id)
     if not task:
         raise HTTPException(404, "任务不存在")
-    rows = (await session.execute(
-        select(
-            Target.host, Target.url, Target.title, Target.school, Target.org,
-            Target.status, Target.verdict, Target.deepen_count,
-            Target.updated_at, Target.created_at, Target.priority_score,
-        ).where(Target.task_id == task_id)
-    )).all()
+    q = select(
+        Target.host, Target.url, Target.title, Target.school, Target.org,
+        Target.status, Target.verdict, Target.deepen_count,
+        Target.updated_at, Target.created_at, Target.priority_score,
+    ).where(Target.task_id == task_id)
+    if will_scan:
+        q = q.where(Target.status.in_(("queued", "assigned", "scanning")))
+    rows = (await session.execute(q)).all()
     grouped: dict[str, list] = {}
     for t in rows:
         key = (t.host or "").strip() or (t.url or "").strip()
@@ -1259,6 +1266,35 @@ async def list_hosts(
         })
     out.sort(key=lambda r: (not r["found"], r["host"]))
     return out[: max(1, min(int(limit or 500), 2000))]
+
+
+@router.get("/{task_id}/hosts/summary")
+async def hosts_summary(task_id: str, session: AsyncSession = Depends(get_session)):
+    """待挖规模汇总：域名数 vs 目标数。
+
+    按钮和抽屉必须同口径——之前按钮用 stats.queued（目标数）、抽屉列的是去重域名，
+    出现「外面 109、里面 18」的错位。这里用一条轻量聚合给出两个数字。
+    """
+    task = await session.get(Task, task_id)
+    if not task:
+        raise HTTPException(404, "任务不存在")
+    row = (await session.execute(
+        select(
+            func.count(func.distinct(
+                func.coalesce(func.nullif(Target.host, ""), Target.url)
+            )),
+            func.count(),
+            func.count(case((Target.status.in_(("assigned", "scanning")), 1))),
+        ).where(
+            Target.task_id == task_id,
+            Target.status.in_(("queued", "assigned", "scanning")),
+        )
+    )).one()
+    return {
+        "hosts": int(row[0] or 0),
+        "targets": int(row[1] or 0),
+        "scanning_targets": int(row[2] or 0),
+    }
 
 
 @router.post("/{task_id}/start", response_model=TaskResponse)

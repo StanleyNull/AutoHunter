@@ -2462,6 +2462,7 @@ main {
 /* 待挖域名抽屉：与 worker-trace-drawer 同款右滑宽度，内容列不再单独限宽。
    注意要用 .drawer.will-scan-drawer 双类选择器——单类写在 .drawer 基础规则之前会被覆盖。 */
 .will-scan-btn b { color: var(--accent); font-weight: 700; }
+.ws-sub { font-size: 12px; font-weight: 400; color: var(--faint); }
 .drawer.will-scan-drawer { width: min(560px, 94vw); }
 .will-scan-drawer .trace-head .copy {
   white-space: nowrap;
