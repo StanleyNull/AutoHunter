@@ -2459,16 +2459,26 @@ main {
   background: color-mix(in oklch, var(--warn) 22%, transparent);
 }
 
-/* 待挖域名抽屉 */
+/* 待挖域名抽屉：与 worker-trace-drawer 同款右滑宽度，内容列不再单独限宽。
+   注意要用 .drawer.will-scan-drawer 双类选择器——单类写在 .drawer 基础规则之前会被覆盖。 */
 .will-scan-btn b { color: var(--accent); font-weight: 700; }
-.will-scan-drawer { z-index: 260; }
-.will-scan-drawer .drawer-content { width: 520px; max-width: 92vw; }
+.drawer.will-scan-drawer { width: min(560px, 94vw); }
+.will-scan-drawer .trace-head .copy {
+  white-space: nowrap;
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 12px;
+}
+.will-scan-drawer .trace-head .copy:hover { border-color: var(--accent); color: var(--accent); }
 .will-scan-list {
   list-style: none;
   margin: 0;
-  padding: 0;
-  max-height: 72vh;
-  overflow: auto;
+  padding: 0 6px;
+  flex: 1;
+  overflow-y: auto;
 }
 .ws-row {
   display: flex;
