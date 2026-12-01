@@ -7,7 +7,7 @@ import { ref, computed } from "vue";
 export function emptyBinding() {
   return {
     target: "*", raw: "", username: "", password: "",
-    cookie: "", authorization: "", login_url: "", note: "",
+    cookie: "", authorization: "", headers: "", login_url: "", note: "",
   };
 }
 
@@ -44,11 +44,12 @@ export function useAuthBindings(manualTargetsGetter) {
         password: (b.password || "").trim(),
         cookie: (b.cookie || "").trim(),
         authorization: (b.authorization || "").trim(),
+        headers: (b.headers || "").trim(),
         login_url: (b.login_url || "").trim(),
         raw: (b.raw || "").trim(),
         note: (b.note || "").trim(),
       }))
-      .filter((b) => b.username || b.password || b.cookie || b.authorization || b.raw);
+      .filter((b) => b.username || b.password || b.cookie || b.authorization || b.headers || b.raw);
   }
 
   return {

@@ -39,6 +39,7 @@ class AuthBindingDTO(BaseModel):
     password: str = ""
     cookie: str = ""
     authorization: str = ""
+    headers: str = ""
     login_url: str = ""
     raw: str = ""
     note: str = ""

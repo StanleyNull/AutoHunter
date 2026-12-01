@@ -120,6 +120,7 @@ function loadAuthBindings(task) {
     password: b.password || "",
     cookie: b.cookie || "",
     authorization: b.authorization || "",
+    headers: b.headers || "",
     login_url: b.login_url || "",
     note: b.note || "",
   }));
@@ -381,6 +382,9 @@ async function save() {
               <label>密码 <input v-model="b.password" type="password" autocomplete="new-password" /></label>
               <label class="span2">Cookie <input v-model="b.cookie" /></label>
               <label class="span2">Authorization <input v-model="b.authorization" /></label>
+              <label class="span2">自定义请求头
+                <textarea v-model="b.headers" rows="2" placeholder="X-Auth-Ticket: xxxxx&#10;X-Api-Key: yyyyy"></textarea>
+              </label>
               <label class="span2">登录 URL <input v-model="b.login_url" /></label>
             </div>
           </details>

@@ -273,11 +273,12 @@ def _dump_auth_bindings(items) -> list[dict]:
             "password": str(d.get("password") or "").strip(),
             "cookie": str(d.get("cookie") or "").strip(),
             "authorization": str(d.get("authorization") or "").strip(),
+            "headers": str(d.get("headers") or "").strip(),
             "login_url": str(d.get("login_url") or "").strip(),
             "raw": str(d.get("raw") or "").strip(),
             "note": str(d.get("note") or "").strip(),
         }
-        if not any(row[k] for k in ("username", "password", "cookie", "authorization", "raw")):
+        if not any(row[k] for k in ("username", "password", "cookie", "authorization", "headers", "raw")):
             continue
         out.append(row)
     return out

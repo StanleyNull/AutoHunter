@@ -14,6 +14,12 @@ from urllib.parse import urljoin, urlparse
 _BEARER_RE = re.compile(r"(?i)\bBearer\s+(\S+)")
 _AUTH_HEADER_RE = re.compile(r"(?i)^\s*Authorization\s*:\s*(.+)$", re.M)
 _COOKIE_HEADER_RE = re.compile(r"(?i)^\s*Cookie\s*:\s*(.+)$", re.M)
+_HEADER_LINE_RE = re.compile(r"^\s*([A-Za-z][A-Za-z0-9-]{0,63})\s*:\s*(\S.*?)\s*$")
+# 这些头由 Cookie/Authorization 字段或传输层自己管，用户自定义头不能覆盖。
+_RESERVED_HEADERS = frozenset({
+    "host", "content-length", "transfer-encoding", "connection", "cookie",
+    "authorization", "content-type", "te", "trailer", "upgrade",
+})
 _USER_PASS_LINE = re.compile(
     r"(?i)(?:用户名|账号|帐号|账户|username|user)\s*[:=：]\s*(\S+).{0,40}?"
     r"(?:密码|password|passwd|pwd)\s*[:=：]\s*(\S+)"
@@ -24,6 +30,20 @@ _KV_COOKIE = re.compile(r"^[A-Za-z0-9_.\-]+=\S+")
 
 def _strip(s: Any) -> str:
     return str(s or "").strip()
+
+
+def parse_extra_headers(text: str) -> dict[str, str]:
+    """解析「一行一个 Name: value」。Cookie / Authorization 走各自字段，不从这里进。"""
+    out: dict[str, str] = {}
+    for line in str(text or "").splitlines():
+        m = _HEADER_LINE_RE.match(line)
+        if not m:
+            continue
+        name, value = m.group(1).strip(), m.group(2).strip()
+        if not value or name.lower() in _RESERVED_HEADERS:
+            continue
+        out[name] = value[:4096]
+    return out
 
 
 def parse_cookie_string(raw: str) -> dict[str, str]:
@@ -54,6 +74,8 @@ def normalize_binding(raw: dict | None) -> dict[str, Any]:
     login_url = _strip(src.get("login_url"))
     note = _strip(src.get("note"))
     blob = _strip(src.get("raw"))
+    extra_headers = parse_extra_headers(_strip(src.get("headers")))
+    extra_headers.update(parse_extra_headers(blob))
 
     cookies: dict[str, str] = {}
     headers: dict[str, str] = {}
@@ -87,12 +109,16 @@ def normalize_binding(raw: dict | None) -> dict[str, Any]:
         if not re.match(r"(?i)^Bearer\s+", authorization) and not re.match(r"(?i)^\w+\s+", authorization):
             authorization = f"Bearer {authorization}"
         headers["Authorization"] = authorization
+    for name, value in extra_headers.items():
+        headers.setdefault(name, value)
 
     kinds: list[str] = []
     if cookies:
         kinds.append("cookie")
     if headers.get("Authorization"):
         kinds.append("bearer")
+    if any(name.lower() != "authorization" for name in headers):
+        kinds.append("header")
     if username and password:
         kinds.append("password")
 
@@ -102,6 +128,7 @@ def normalize_binding(raw: dict | None) -> dict[str, Any]:
         "password": password,
         "cookie": cookie,
         "authorization": authorization,
+        "headers_text": _strip(src.get("headers")),
         "login_url": login_url,
         "note": note,
         "cookies": cookies,
@@ -374,6 +401,8 @@ def bootstrap_auth(executor: Any, auth_context: dict | None, base_url: str) -> A
             kinds.append("cookie")
         if headers.get("Authorization"):
             kinds.append("bearer")
+        if any(str(k).lower() != "authorization" for k in headers):
+            kinds.append("header")
         if username and password:
             kinds.append("password")
 

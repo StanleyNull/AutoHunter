@@ -450,7 +450,7 @@ onMounted(async () => {
                 <button type="button" class="icon-btn" title="删除" @click="removeBinding(i)">×</button>
               </div>
               <label>快捷粘贴（自动分辨 Cookie / Bearer / 账密）
-                <textarea v-model="b.raw" rows="2" placeholder="Cookie: JSESSIONID=xxx&#10;Authorization: Bearer eyJ...&#10;账号: test  密码: Test@123"></textarea>
+                <textarea v-model="b.raw" rows="2" placeholder="Cookie: JSESSIONID=xxx&#10;Authorization: Bearer eyJ...&#10;X-Auth-Ticket: xxxxx&#10;账号: test  密码: Test@123"></textarea>
               </label>
               <details>
                 <summary>展开填结构化字段</summary>
@@ -459,6 +459,9 @@ onMounted(async () => {
                   <label>密码 <input v-model="b.password" type="password" autocomplete="new-password" /></label>
                   <label class="span2">Cookie 串 <input v-model="b.cookie" placeholder="JSESSIONID=...; other=..." /></label>
                   <label class="span2">Authorization <input v-model="b.authorization" placeholder="Bearer eyJ..." /></label>
+                  <label class="span2">自定义请求头
+                    <textarea v-model="b.headers" rows="2" placeholder="X-Auth-Ticket: xxxxx&#10;X-Api-Key: yyyyy"></textarea>
+                  </label>
                   <label class="span2">登录 URL（可选） <input v-model="b.login_url" placeholder="https://host/login" /></label>
                 </div>
               </details>
