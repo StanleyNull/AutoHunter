@@ -145,7 +145,8 @@ def _activity_mtime(path: Path) -> float:
         for sub in path.rglob("*"):
             n += 1
             if n > _SCAN_CAP:
-                break
+                newest = _newest_mtime(path)
+                return newest if newest is not None else latest
             try:
                 latest = max(latest, sub.stat().st_mtime)
             except OSError:
@@ -153,6 +154,26 @@ def _activity_mtime(path: Path) -> float:
     except OSError:
         pass
     return latest
+
+
+def _newest_mtime(path: Path) -> float | None:
+    """目录太大时用 GNU find 取最新 mtime。没有 find 时返回 None，沿用已经看到的时间。"""
+    try:
+        out = subprocess.check_output(
+            ["find", os.fspath(path), "-printf", "%T@\n"],
+            timeout=120,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    latest = 0.0
+    for line in out.splitlines():
+        try:
+            latest = max(latest, float(line))
+        except ValueError:
+            continue
+    return latest or None
 
 
 def _human_size(n: float) -> str:
@@ -174,7 +195,7 @@ def _collect(root: Path) -> list[dict]:
         logger.warning("无法读取临时目录 %s: %s", root, exc)
         return out
 
-    for entry in entries[:_SCAN_CAP]:
+    for entry in entries:
         if entry.is_symlink():
             continue
         if _is_protected(entry, work_root):

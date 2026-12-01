@@ -157,6 +157,14 @@ class TmpCleanupTests(unittest.TestCase):
         self.assertEqual(result["deleted_entries"], 1)
         self.assertFalse((self.root / "jsdump").exists())
 
+    def test_top_level_entries_are_not_limited_by_interior_cap(self):
+        for index in range(5):
+            self._make(f"old-{index}.bin", 10, age_seconds=3 * _DAY)
+        with patch("app.tmp_cleanup._SCAN_CAP", 2):
+            result = cleanup_tmp(retention_days=1, max_bytes=0, root=self.root)
+        self.assertEqual(result["deleted_entries"], 5)
+        self.assertEqual(list(self.root.iterdir()), [])
+
     def test_truncated_directory_uses_du_size_for_cap(self):
         bush = self.root / "bush"
         bush.mkdir()
