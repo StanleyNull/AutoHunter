@@ -166,6 +166,12 @@
         <sub><b>Ra1nb0w</b></sub>
       </a><br /><sup>/tmp 清理</sup>
     </td>
+    <td align="center" width="100">
+      <a href="https://github.com/Q3qc1n">
+        <img src="https://avatars.githubusercontent.com/u/176807716?v=4&s=128" width="72" height="72" alt="Chu1xu4" /><br />
+        <sub><b>Chu1xu4</b></sub>
+      </a><br /><sup>人工深挖</sup>
+    </td>
   </tr>
 </table>
 
