@@ -26,6 +26,7 @@ def engine_search_sync(
     page_size: int = 20,
     base_url: str | None = None,
     translate_from_fofa: bool = False,
+    full: bool = False,
 ) -> EngineResult:
     """同步执行一次引擎查询，返回统一 EngineResult。异常向上抛给调用方降级处理。"""
     engine = get_engine(engine_name)
@@ -33,8 +34,9 @@ def engine_search_sync(
         raise ValueError(f"未知测绘引擎: {engine_name}")
     q = query
     base = base_url or engine.get_default_base_url()
+    extra = {"full": True} if full and engine.name == "fofa" else {}
     return asyncio.run(
-        engine.search(api_key, q, page=page, page_size=page_size, base_url=base)
+        engine.search(api_key, q, page=page, page_size=page_size, base_url=base, **extra)
     )
 
 

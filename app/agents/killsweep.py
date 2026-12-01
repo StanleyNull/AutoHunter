@@ -15,6 +15,7 @@ import os
 import threading
 from typing import Any, Callable, Optional
 
+from app.agents.fingerprint_probe import format_probe, probe_target
 from app.agents.history import compact_messages
 from app.agents.prompts import is_enterprise_src, killsweep_system_prompt
 from app.llm.client import LLMClient
@@ -23,7 +24,8 @@ from app.tools.schemas import KILLSWEEP_TOOL_SCHEMAS
 
 # 通杀分析只做产品指纹、测绘圈定、抽样验证，必须有限轮数，避免模型递归空转。
 _MAX_ROUNDS = int(os.environ.get("KILLSWEEP_MAX_ROUNDS", "30"))  # 多验证几个同款站点，给足轮数
-# 叠加到查询上、把统计限定在教育行业的条件（FOFA 语法，非 FOFA 引擎请求前自动翻译）
+_SEARCH_BUDGET = 8  # 一次通杀最多打这么多次测绘，先计数再取样
+# 叠加到查询上、把统计限定在教育行业的条件（按当前引擎官网语法原样发送）
 _EDU_FILTER = '(domain=".edu.cn" || cert="edu" || org="edu")'
 
 
@@ -88,22 +90,29 @@ def _normalize_affected_table(rows: Any, vuln_type: str) -> list[dict[str, Any]]
 
 def _engine_search_sync(engine_name: str, key: str, query: str, edu_only: bool = False,
                         size: int = 20, base_url: str | None = None,
-                        task_id: str = "") -> dict[str, Any]:
+                        task_id: str = "", count_only: bool = False,
+                        full: bool = False, calls_used: int | None = None) -> dict[str, Any]:
     """同步测绘查询（走任务选定引擎），返回 {size, sample:[{host,title,org}], query, engine}。
 
-    查询按 FOFA 语法书写，非 FOFA 引擎在请求前自动翻译（含 edu 圈定过滤条件）。
+    查询按该引擎官网语法原样发送。count_only 只取 1 条用来验证语法和命中量。
+    full 只对 FOFA 生效，通杀用来覆盖全量库而不是最近一年。
     """
     from app.engines.sync import engine_display_name, engine_search_sync, result_rows_to_dicts
 
     disp = engine_display_name(engine_name)
+    if calls_used is not None and calls_used >= _SEARCH_BUDGET:
+        return {"size": 0, "sample": [], "query": query, "engine": engine_name,
+                "error": f"通杀测绘已达 {_SEARCH_BUDGET} 次上限，停止继续查询"}
     if not key:
         return {"size": 0, "sample": [], "query": query, "engine": engine_name,
                 "error": f"缺少 {disp} key"}
     q = f"{query} && {_EDU_FILTER}" if edu_only else query
+    page_size = 1 if count_only else size
     try:
         res = engine_search_sync(
             engine_name, key, q,
-            page=1, page_size=size, base_url=base_url or None,
+            page=1, page_size=page_size, base_url=base_url or None,
+            full=full,
         )
         from app.engines.meter import record_engine_search
         record_engine_search(task_id, "killsweep", q, engine_name)
@@ -111,9 +120,13 @@ def _engine_search_sync(engine_name: str, key: str, query: str, edu_only: bool =
         return {"size": 0, "sample": [], "query": q, "engine": engine_name,
                 "error": f"{disp} 调用失败: {e}"}
     sample = []
-    for r in result_rows_to_dicts(res, limit=size):
-        sample.append({"host": r.get("host", ""), "title": r.get("title", ""), "org": r.get("org", "")})
-    return {"size": res.size, "sample": sample, "query": q, "engine": engine_name}
+    if not count_only:
+        for r in result_rows_to_dicts(res, limit=size):
+            sample.append({"host": r.get("host", ""), "title": r.get("title", ""), "org": r.get("org", "")})
+    return {
+        "size": res.size, "sample": sample, "query": q, "engine": engine_name,
+        "count_only": count_only, "full": bool(full and engine_name == "fofa"),
+    }
 
 
 class KillsweepResult:
@@ -150,6 +163,8 @@ class KillsweepHunter:
         self.on_event = on_event or (lambda kind, data: None)
         self._result: Optional[dict] = None
         self.src_type = src_type
+        self._search_calls = 0
+        self._probe: dict = {"ok": False, "error": "尚未读取原站"}
 
     def _emit(self, kind: str, **data: Any) -> None:
         self.on_event(kind, data)
@@ -167,7 +182,8 @@ class KillsweepHunter:
             f"- PoC：{(f.get('poc') or '')[:500]}\n"
             f"- 原始响应(片段)：{(f.get('raw_response') or '')[:800]}\n\n"
             f"测绘引擎：{self._engine_label()}。fofa_search 只打这个引擎。\n"
-            f"请分析这套系统能否通杀。先认指纹→用该引擎圈定+统计→实打验证几个（2~4 个）可达同款站点（能验的多验几个）→调 submit_killsweep 下结论。"
+            f"{format_probe(self._probe)}\n"
+            f"请分析这套系统能否通杀。先用本地指纹写语句，count_only 验过再取样，然后实打验证几个（2~4 个）可达同款站点，最后调 submit_killsweep。"
         )
 
     def _engine_label(self) -> str:
@@ -183,6 +199,8 @@ class KillsweepHunter:
             engine=self.engine,
             message=f"通杀启动（{label}）：{title}",
         )
+        self._probe = probe_target(str(self.finding.get("target_url") or ""))
+        self._emit("killsweep_probe", ok=bool(self._probe.get("ok")), title=self._probe.get("title") or "")
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": killsweep_system_prompt(self.src_type)},
             {"role": "user", "content": self._brief()},
@@ -261,10 +279,17 @@ class KillsweepHunter:
         if name == "fofa_search":
             q = args.get("query", "")
             edu = bool(args.get("edu_only", False))
-            self._emit("killsweep_fofa", query=q, edu_only=edu, engine=self.engine)
-            return _engine_search_sync(self.engine, self.fofa_key, q,
-                                       edu_only=edu, base_url=self.fofa_base_url,
-                                       task_id=self.task_id)
+            self._emit("killsweep_fofa", query=q, edu_only=edu, engine=self.engine,
+                       count_only=bool(args.get("count_only")))
+            result = _engine_search_sync(
+                self.engine, self.fofa_key, q,
+                edu_only=edu, base_url=self.fofa_base_url,
+                task_id=self.task_id, count_only=bool(args.get("count_only")),
+                full=self.engine == "fofa", calls_used=self._search_calls,
+            )
+            if "error" not in result or "上限" not in str(result.get("error") or ""):
+                self._search_calls += 1
+            return result
         if name == "http_request":
             url = args.get("url")
             if not url:

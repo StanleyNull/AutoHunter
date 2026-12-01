@@ -383,12 +383,13 @@ KILLSWEEP_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "fofa_search",
-            "description": "用 FOFA 语法圈定同款系统并统计规模（走任务所选测绘引擎，非 FOFA 自动翻译）。返回命中总量(size)和样本资产列表（host/title/org）。",
+            "description": "用 FOFA 语法圈定同款系统并统计规模（走任务所选测绘引擎，查询按该引擎官网语法原样发送）。先 count_only 看命中量，确认后再取样本。FOFA 通杀查询使用全量库。",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "FOFA 查询语法，如 title=\"XX系统\" || body=\"特征字符串\""},
+                    "query": {"type": "string", "description": "FOFA 查询语法。优先 icon_hash、cert、独特 title，不要用 login/后台/Error 这类泛词。"},
                     "edu_only": {"type": "boolean", "description": "是否只统计教育行业(自动叠加 .edu.cn/教育 org 限定)，默认 false 即全网", "default": False},
+                    "count_only": {"type": "boolean", "description": "只验证语法和命中总量，不返回样本。第一条查询必须为 true。", "default": False},
                 },
                 "required": ["query"],
             },

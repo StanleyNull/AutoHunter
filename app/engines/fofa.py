@@ -59,6 +59,7 @@ class FofaEngine(SearchEngine):
         page_size: int = 100,
         base_url: str | None = None,
         cursor: str | None = None,
+        full: bool = False,
     ) -> EngineResult:
         if not api_key:
             raise FofaError("缺少 FOFA key")
@@ -66,9 +67,14 @@ class FofaEngine(SearchEngine):
         # 不再对 FOFA base_url 做本地白名单/SSRF 拦截：私有部署、内网镜像、自建代理均可直连。
 
         fields = "host,ip,port,title,domain,org"
+        size = max(1, min(int(page_size or 100), 10000))
+        # header/banner/cert 字段在 FOFA 上单页不能超过 2000。
+        if any(name in fields for name in ("header", "banner", "cert")):
+            size = min(size, 2000)
         params = {
             "key": api_key, "qbase64": _qbase64(query),
-            "fields": fields, "page": str(page), "size": str(page_size), "full": "false",
+            "fields": fields, "page": str(page), "size": str(size),
+            "full": "true" if full else "false",
         }
         try:
             async with httpx.AsyncClient(timeout=30) as client:

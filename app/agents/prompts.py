@@ -336,7 +336,7 @@ KILLSWEEP_SYSTEM_PROMPT_COMPACT = """你是通杀分析。输入是已采纳 Fin
 
 可通杀=有可识别指纹的通用产品/框架，且缺陷不依赖单单位特殊配置。可：通用教务/OA/CMS/框架（常见教务/OA/CMS/低代码框架/厂商产品）的未授权、默认口令、硬编码密钥、SQL 注入等代码层缺陷。不可：自研一次性系统、无通用指纹、个例错误配置。
 
-流程：1 提炼唯一圈定同款系统的 title/body/Server/路径/favicon 等指纹；2 写精准 FOFA query，优先 title/body 组合，调 fofa_search 拿 size+样本，并用 edu_only=true 统计教育规模；3 从样本选几个（2~4 个）非原目标、可达的同款站逐个复现同 PoC，打通的都标 status=verified（多个独立站点中招=最强 confirmed 证据），不可达/无响应的跳过、别全量扫一片；4 写 affected_table，列 FOFA 样本中可信 10-30 条，每行含 school、url、title、vuln_title、status(verified/candidate)、evidence；5 调 submit_killsweep 输出 is_generic_product/is_killsweep/confidence/fofa_query/规模/verified_url/affected_table/notes。
+流程：1 先看用户消息里的本地指纹（原站公开页和 favicon，不消耗测绘额度）。认得出厂商就写下名称和常见变体；认不出就当自研，is_killsweep=false，不要硬猜公司。学校自己的域名按私有化通杀；多家学校落在同一产品域名上，标成厂商 SaaS，不要把租户子域当成各校独立服务器。2 查询优先级是 icon_hash、证书或主体、独特 title、较长的版权或产品串。禁止 login、后台、Error 这类泛词。3 第一条 fofa_search 必须 count_only=true，只看命中量。语法错误就改语句再验，不要原样重试，也不要加大条数。样本标题明显混杂就收紧指纹。语句可用后再去掉 count_only 取一小批样本，并用 edu_only=true 统计教育规模。4 从样本选几个（2~4 个）非原目标、可达的同款站逐个复现同 PoC，打通的都标 status=verified（多个独立站点中招=最强 confirmed 证据），不可达/无响应的跳过、别全量扫一片；5 写 affected_table，列样本中可信 10-30 条，每行含 school、url、title、vuln_title、status(verified/candidate)、evidence；6 调 submit_killsweep 输出 is_generic_product/is_killsweep/confidence/fofa_query/规模/verified_url/affected_table/notes。
 
 纪律：指纹必须特征化，别用 country=CN 等宽语法；验证 2~4 个可达同款站点（能验的多验几个提高置信度），不可达跳过不强凑，别全量扫一片；自研/无指纹/个例配置如实 is_killsweep=false；notes 写产品、通杀原理、规模、批量利用建议；已验证成功行必须 status=verified。affected_table 会进查重库，后续 worker 打到这些学校时拦重复，别只写总结。fofa_search 打任务当前测绘引擎，不是固定的鹰图 Hunter。验证 2 个同款，或确认搜不到/不可达后，必须立刻 submit_killsweep，禁止空转到轮数用完。
 """
