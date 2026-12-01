@@ -4067,3 +4067,27 @@ main {
 .intel-row.pinned:hover, .hard-row.pinned:hover {
   background: rgba(255, 215, 0, 0.16);
 }
+
+/* 待挖域名。双类选择器避免被 .drawer 基础宽度盖住。思路来自 jacketser PR #95。 */
+.will-scan-btn b { color: var(--accent); font-weight: 700; }
+.ws-sub { font-size: 12px; font-weight: 400; color: var(--faint); }
+.drawer.will-scan-drawer { width: min(560px, 94vw); }
+.will-scan-drawer .trace-head .copy {
+  white-space: nowrap;
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 12px;
+}
+.will-scan-drawer .trace-head .copy:hover { border-color: var(--accent); color: var(--accent); }
+.will-scan-list { list-style: none; margin: 0; padding: 0 6px; flex: 1; overflow-y: auto; }
+.ws-row { display: flex; align-items: center; gap: 8px; padding: 7px 14px; border-bottom: 1px solid var(--border-soft); }
+.ws-row:hover { background: var(--surface-2); }
+.ws-host { flex: 1; min-width: 0; font-family: "IBM Plex Mono", monospace; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-badge { flex: none; font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); }
+.ws-badge.scanning { color: var(--accent); border-color: var(--accent); }
+.ws-badge.queued { color: var(--muted); }
+.ws-count { flex: none; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.asset-strip { display: flex; align-items: center; gap: 8px; margin: 8px 0 12px; }

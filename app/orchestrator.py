@@ -33,7 +33,7 @@ from app.agents.prompts import is_enterprise_src, should_escalate
 from app.agents.reviewer import Reviewer
 from app.agents.worker import Worker
 from app.agent_runtime import (
-    AGENT_EXECUTOR, COLLECTOR_IO_EXECUTOR, WORKER_MAX_CONCURRENCY,
+    AGENT_EXECUTOR, COLLECTOR_IO_EXECUTOR,
     QUEUE_LIVENESS_BATCH_SIZE, QUEUE_LIVENESS_CONCURRENCY,
     agent_semaphore, shutdown_agent_executor,
 )
@@ -144,6 +144,23 @@ WORKER_WAIT_POLL_INTERVAL = float(os.environ.get("WORKER_WAIT_POLL_INTERVAL", "1
 # 等待 worker 并发位的超时：并发位被幽灵线程长期占住时 acquire 可能永远等不到，
 # 超时后把目标回队列并退出本协程，避免「启动中…」无限挂起（由下一轮 tick 再试）。
 WORKER_SEM_ACQUIRE_TIMEOUT = float(os.environ.get("WORKER_SEM_ACQUIRE_TIMEOUT", "120"))
+
+# 全局 worker 协程登记。多任务各自按本任务并发起协程时，总数会超过全局池，
+# 多出来的协程堵在 acquire() 上，目标却已经是 scanning，看板就停在「启动中」。
+# 派发前按全局余量收口。思路来自 jacketser：https://github.com/StanleyNull/AutoHunter/pull/95
+_GLOBAL_WORKER_TASKS: set[asyncio.Task] = set()
+
+
+def _worker_limit() -> int:
+    """运行时读全局并发上限。设置或环境变量改过之后，from-import 的旧值不会更新。"""
+    from app import agent_runtime
+    return int(getattr(agent_runtime, "WORKER_MAX_CONCURRENCY", 1) or 1)
+
+
+def _global_worker_slots_free() -> int:
+    for done_task in [t for t in _GLOBAL_WORKER_TASKS if t.done()]:
+        _GLOBAL_WORKER_TASKS.discard(done_task)
+    return max(0, _worker_limit() - len(_GLOBAL_WORKER_TASKS))
 REVIEW_WALL_TIMEOUT = float(os.environ.get("REVIEW_WALL_TIMEOUT", "600"))
 KILLSWEEP_WALL_TIMEOUT = float(os.environ.get("KILLSWEEP_WALL_TIMEOUT", "3600"))
 # 扩大危害深挖刻意克制：轮数少、墙钟短，打不动就撤。
@@ -809,8 +826,8 @@ class TaskRunner:
             # 若先 await refill，worker 会整段空转，看板也像「卡死」。
             self._reap_workers()
             await self._reclaim_stale(session)
-            effective_cap = min(task.concurrency, WORKER_MAX_CONCURRENCY)
-            free = effective_cap - len(self._active_workers)
+            effective_cap = min(task.concurrency, _worker_limit())
+            free = min(effective_cap - len(self._active_workers), _global_worker_slots_free())
             for _ in range(max(0, free)):
                 target = await self._pop_queued(session)
                 if not target:
@@ -903,8 +920,8 @@ class TaskRunner:
             # task.concurrency 是用户在 UI 配的期望并发；worker 实际并发还受全局信号量
             # WORKER_MAX_CONCURRENCY 封顶。这里按两者取小来决定本轮 spawn 多少，避免多起
             # 的协程只是白白阻塞在 worker_sem.acquire()（表现为"配了 N 并发但没那么多在跑"）。
-            effective_cap = min(task.concurrency, WORKER_MAX_CONCURRENCY)
-            free = effective_cap - len(self._active_workers)
+            effective_cap = min(task.concurrency, _worker_limit())
+            free = min(effective_cap - len(self._active_workers), _global_worker_slots_free())
             for _ in range(max(0, free)):
                 target = await self._pop_queued(session)
                 if not target:
@@ -1360,12 +1377,14 @@ class TaskRunner:
         self._worker_cancel_events[target.id] = cancel_event
         t = asyncio.create_task(self._run_worker(task.id, target.id, target.url, cancel_event))
         self._active_workers[target.id] = t
+        _GLOBAL_WORKER_TASKS.add(t)
 
     def _reap_workers(self) -> None:
         done = [tid for tid, t in self._active_workers.items() if t.done()]
         for tid in done:
             task = self._active_workers.pop(tid, None)
             if task:
+                _GLOBAL_WORKER_TASKS.discard(task)
                 # 关键：worker 协程若异常死亡，绝不静默吞掉——记后端日志留痕，
                 # 否则又会出现「worker 挖到一半莫名其妙消失」且无从追查。
                 try:
@@ -2081,7 +2100,8 @@ class TaskRunner:
                 fofa_key = engine_cfg["key"]
                 fofa_base_url = engine_cfg["base_url"]
             if tgt:
-                tgt.status = "scanning"
+                # 全局并发位还没拿到。这里标 scanning 的话，等位的目标会在看板上显示成正在挖。
+                # 保持 _pop_queued 写入的 assigned，acquire 成功后再改 scanning。
                 self._live[target_id]["score"] = tgt.priority_score
                 self._live[target_id]["score_reason"] = tgt.priority_reason
                 deepen_context = tgt.deepen_context or None
@@ -2212,13 +2232,21 @@ class TaskRunner:
             self._worker_last_activity.pop(target_id, None)
             async with SessionLocal() as s2:
                 tgt = await s2.get(Target, target_id)
-                if tgt is not None and tgt.status == "scanning":
+                if tgt is not None and tgt.status in ("assigned", "scanning"):
                     tgt.status = "queued"
                     tgt.assigned_worker = ""
                     tgt.heartbeat_at = None
                     tgt.last_error = f"等待 worker 并发位超时({WORKER_SEM_ACQUIRE_TIMEOUT:.0f}s)，已回队"
                     await s2.commit()
             return
+        try:
+            async with SessionLocal() as s3:
+                scanning = await s3.get(Target, target_id)
+                if scanning is not None and scanning.status == "assigned":
+                    scanning.status = "scanning"
+                    await s3.commit()
+        except Exception:
+            logger.warning("TaskRunner[%s] 置 scanning 失败 target=%s", self.task_id, target_id[:8])
         # 心跳放在拿到并发位之后再起：确保它的生命周期与 worker_future 完全对齐，
         # 任何一条退出路径都能在下方 finally 里把它取消，杜绝心跳协程泄漏。
         heartbeat_task = asyncio.create_task(self._heartbeat_target(target_id))

@@ -1130,25 +1130,62 @@ async def list_targets(task_id: str, request: Request, status: str | None = None
     } for t in rows]
 
 
+@router.get("/{task_id}/hosts/summary")
+async def hosts_summary(task_id: str, session: AsyncSession = Depends(get_session)):
+    """待挖规模：去重域名数、目标数、正在扫描的目标数。一条聚合，给看板按钮用。
+
+    按钮如果用排队目标数、抽屉列去重域名，会出现「外面 109、里面 18」。
+    思路来自 jacketser：https://github.com/StanleyNull/AutoHunter/pull/95
+    """
+    task = await session.get(Task, task_id)
+    if not task:
+        raise HTTPException(404, "任务不存在")
+    row = (await session.execute(
+        select(
+            func.count(func.distinct(
+                func.coalesce(func.nullif(Target.host, ""), Target.url)
+            )),
+            func.count(),
+            func.count(case((Target.status.in_(("assigned", "scanning")), 1))),
+        ).where(
+            Target.task_id == task_id,
+            Target.status.in_(("queued", "assigned", "scanning")),
+        )
+    )).one()
+    return {
+        "hosts": int(row[0] or 0),
+        "targets": int(row[1] or 0),
+        "scanning_targets": int(row[2] or 0),
+    }
+
+
 @router.get("/{task_id}/hosts")
 async def list_hosts(
     task_id: str,
     request: Request,
     checked_only: bool = True,
+    will_scan: bool = False,
     limit: int = 500,
     session: AsyncSession = Depends(get_session),
 ):
-    """按独立网站聚合目标。默认只返回已扫完（无待跑/待深挖）的站。"""
+    """按独立网站聚合目标。默认只返回已扫完（无待跑/待深挖）的站。
+
+    will_scan=True：只取 queued/assigned/scanning。过滤放在 SQL 里，
+    否则先把全体 host 截到 2000 再筛，大任务会漏掉真正待挖的域名。
+    """
     task = await session.get(Task, task_id)
     if not task:
         raise HTTPException(404, "任务不存在")
-    rows = (await session.execute(
-        select(
-            Target.host, Target.url, Target.title, Target.school, Target.org,
-            Target.status, Target.verdict, Target.deepen_count,
-            Target.updated_at, Target.created_at, Target.priority_score,
-        ).where(Target.task_id == task_id)
-    )).all()
+    if will_scan:
+        checked_only = False
+    q = select(
+        Target.host, Target.url, Target.title, Target.school, Target.org,
+        Target.status, Target.verdict, Target.deepen_count,
+        Target.updated_at, Target.created_at, Target.priority_score,
+    ).where(Target.task_id == task_id)
+    if will_scan:
+        q = q.where(Target.status.in_(("queued", "assigned", "scanning")))
+    rows = (await session.execute(q)).all()
     grouped: dict[str, list] = {}
     for t in rows:
         key = (t.host or "").strip() or (t.url or "").strip()

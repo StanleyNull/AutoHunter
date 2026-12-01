@@ -91,7 +91,7 @@ async function loadTask() {
 }
 async function loadQueue() {
   const id = props.id;
-  const rows = await api.reviewQueue(id);
+  const rows = await api.reviewQueue(id, undefined, { slim: 1 });
   if (id === props.id) queue.value = rows.map(withSearchCache);
 }
 async function loadSubmit(opts = {}) {
@@ -102,6 +102,7 @@ async function loadSubmit(opts = {}) {
   try {
     const res = await api.submitList(id, submittedFilter.value, undefined, {
       compact: true,
+      slim: 1,
       limit: SUBMIT_PAGE_SIZE,
       offset,
     });
@@ -121,7 +122,7 @@ async function loadKillsweeps() {
 }
 async function loadRejected() {
   const id = props.id;
-  const rows = await api.rejectedList(id);
+  const rows = await api.rejectedList(id, undefined, { slim: 1 });
   if (id === props.id) rejectedItems.value = rows.map(withSearchCache);
 }
 async function loadArchived(opts = {}) {
@@ -131,6 +132,7 @@ async function loadArchived(opts = {}) {
   archivedLoading.value = true;
   try {
     const res = await api.archivedList(id, undefined, {
+      slim: 1,
       limit: ARCHIVED_PAGE_SIZE,
       offset,
     });
@@ -727,6 +729,7 @@ async function loadBoard() {
       if (b.llm_usage) task.value.llm_usage = b.llm_usage;
       if (b.engine_usage) task.value.engine_usage = b.engine_usage;
     }
+    loadWillScanSummary();
     if (!events.value.length && b.events?.length) {
       const existingByKey = new Map(events.value.map((e) => [streamEventStableKey(e), e]));
       events.value = b.events
@@ -736,6 +739,52 @@ async function loadBoard() {
     }
   } finally {
     if (id === props.id) boardReady.value = true;
+  }
+}
+
+const willScanSummary = ref({ hosts: 0, targets: 0, scanning_targets: 0 });
+async function loadWillScanSummary() {
+  if (!props.id) return;
+  try {
+    willScanSummary.value = await api.hostsSummary(props.id);
+  } catch {
+    willScanSummary.value = { hosts: 0, targets: 0, scanning_targets: 0 };
+  }
+}
+const willScanOpen = ref(false);
+const willScanLoading = ref(false);
+const willScanHosts = ref([]);
+const willScanError = ref("");
+async function loadWillScan() {
+  if (willScanLoading.value) return;
+  willScanLoading.value = true;
+  willScanError.value = "";
+  try {
+    const rows = await api.listTaskHosts(props.id, { will_scan: 1, checked_only: 0, limit: 2000 });
+    willScanHosts.value = (rows || [])
+      .filter((r) => r.status === "queued" || r.status === "scanning")
+      .sort((a, b) => b.target_count - a.target_count || String(a.host).localeCompare(String(b.host)));
+  } catch (e) {
+    willScanError.value = String(e?.message || e);
+    willScanHosts.value = [];
+  } finally {
+    willScanLoading.value = false;
+  }
+}
+function openWillScan() {
+  willScanOpen.value = true;
+  loadWillScan();
+}
+function closeWillScan() {
+  willScanOpen.value = false;
+}
+async function copyWillScan() {
+  const text = willScanHosts.value.map((h) => h.host).join("\n");
+  try {
+    await copyText(text);
+    toast(`已复制 ${willScanHosts.value.length} 个域名`);
+  } catch (e) {
+    toast(`复制失败：${e?.message || e}`);
   }
 }
 
@@ -1687,6 +1736,17 @@ function parseEventTs(ts) {
       </div>
     </div>
 
+    <div class="asset-strip">
+      <button
+        type="button"
+        class="filter-chip will-scan-btn"
+        :title="`${willScanSummary.hosts} 个域名、${willScanSummary.targets} 个目标待挖（其中 ${willScanSummary.scanning_targets} 个正在扫描）`"
+        @click="openWillScan"
+      >
+        待挖域名 <b>{{ willScanSummary.hosts }}</b>
+      </button>
+    </div>
+
     <div class="tabs" role="tablist">
       <button type="button" role="tab" :aria-selected="tab === 'board'" :class="{ active: tab === 'board' }" @click="tab = 'board'">
         <span class="tab-long">实时看板</span><span class="tab-short">看板</span>
@@ -2077,6 +2137,36 @@ function parseEventTs(ts) {
       <button v-if="archivedHasMore" class="load-more" @click="loadMoreArchived" :disabled="archivedLoading">
         {{ archivedLoading ? "加载中..." : "加载更多未采纳漏洞" }}
       </button>
+    </div>
+
+    <div v-if="willScanOpen" class="drawer-mask trace-mask" @click.self="closeWillScan">
+      <aside class="drawer open will-scan-drawer" role="dialog" aria-modal="true">
+        <div class="drawer-content">
+          <header class="trace-head">
+            <div class="trace-head-main">
+              <div class="eyebrow"><span class="trace-live" :class="{ off: willScanLoading }"></span>WILL SCAN</div>
+              <h3>
+                待挖域名 {{ willScanHosts.length }} 个
+                <small class="ws-sub">· {{ willScanSummary.targets }} 个目标</small>
+              </h3>
+              <p class="trace-meta">queued / scanning 的目标按域名归并，有空闲 worker 时按优先级派发</p>
+            </div>
+            <span class="grow"></span>
+            <button class="copy" type="button" :disabled="!willScanHosts.length" @click="copyWillScan">复制域名清单</button>
+            <button class="close" @click="closeWillScan">×</button>
+          </header>
+          <div v-if="willScanError" class="empty sm">加载失败：{{ willScanError }}</div>
+          <div v-else-if="willScanLoading" class="empty sm">加载中…</div>
+          <div v-else-if="!willScanHosts.length" class="empty sm">当前没有待挖目标。队列已空，或搜集已停止补充。</div>
+          <ul v-else class="will-scan-list">
+            <li v-for="h in willScanHosts" :key="h.host" class="ws-row">
+              <code class="ws-host">{{ h.host }}</code>
+              <span class="ws-badge" :class="h.status">{{ h.status === "scanning" ? "扫描中" : "排队中" }}</span>
+              <span class="ws-count">{{ h.target_count }} 目标</span>
+            </li>
+          </ul>
+        </div>
+      </aside>
     </div>
 
     <ReportDrawer :finding-id="drawerId" :mode="drawerMode" :src-type="task.src_type"

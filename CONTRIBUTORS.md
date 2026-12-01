@@ -38,7 +38,7 @@
 | <img src="https://avatars.githubusercontent.com/u/112743803?v=4&s=64" width="40" height="40" alt="YiKongk" /> | [@YiKongk](https://github.com/YiKongk) | 自定义 FOFA API |
 | <img src="https://avatars.githubusercontent.com/u/181919166?v=4&s=64" width="40" height="40" alt="1diot9" /> | [@1diot9](https://github.com/1diot9) | 工作目录自动清理 |
 | <img src="https://avatars.githubusercontent.com/u/310190087?v=4&s=64" width="40" height="40" alt="qianchongceng0-cyber" /> | [@qianchongceng0-cyber](https://github.com/qianchongceng0-cyber) | Contributor |
-| <img src="https://avatars.githubusercontent.com/u/277248294?v=4&s=64" width="40" height="40" alt="jacketser" /> | [@jacketser](https://github.com/jacketser) | 编辑弹窗失焦修复 · 活动流时间线稳定 |
+| <img src="https://avatars.githubusercontent.com/u/277248294?v=4&s=64" width="40" height="40" alt="jacketser" /> | [@jacketser](https://github.com/jacketser) | 编辑弹窗失焦修复 · 活动流时间线稳定 · 列表瘦身与并发池 [#95](https://github.com/StanleyNull/AutoHunter/pull/95) |
 | <img src="https://avatars.githubusercontent.com/u/102737018?v=4&s=64" width="40" height="40" alt="DmcforSpc" /> | [@DmcforSpc](https://github.com/DmcforSpc) | Kimi Code 端点 temperature 兼容 |
 | <img src="https://avatars.githubusercontent.com/u/78614185?v=4&s=64" width="40" height="40" alt="moliyu1101" /> | [@moliyu1101](https://github.com/moliyu1101) | 黑洞 DNS 防护 · worker 并发位超时 |
 | <img src="https://avatars.githubusercontent.com/u/90189362?v=4&s=64" width="40" height="40" alt="Saide-sec" /> | [@Saide-sec](https://github.com/Saide-sec) | 看板分析 · 命令面板 |
