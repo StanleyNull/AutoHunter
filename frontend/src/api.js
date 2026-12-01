@@ -338,6 +338,8 @@ export const api = {
   workdirStats: () => req("GET", "/api/settings/workdir/stats"),
   workdirCleanup: (retentionDays) =>
     req("POST", `/api/settings/workdir/cleanup${qs({ retention_days: retentionDays, dry_run: false })}`),
+  tmpCleanup: (retentionDays) =>
+    req("POST", `/api/settings/workdir/tmp-cleanup${qs({ retention_days: retentionDays, dry_run: false })}`),
   backupStatus: () => req("GET", "/api/backup/status"),
   backupSnapshot: () => req("POST", "/api/backup/snapshot"),
   downloadBackupExport: (includeWork = false) =>

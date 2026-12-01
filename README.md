@@ -160,6 +160,12 @@
         <sub><b>1ceS1amese</b></sub>
       </a><br /><sup>Queue Cooling</sup>
     </td>
+    <td align="center" width="100">
+      <a href="https://github.com/Ra1nb0wow">
+        <img src="https://avatars.githubusercontent.com/u/182109760?v=4&s=128" width="72" height="72" alt="Ra1nb0w" /><br />
+        <sub><b>Ra1nb0w</b></sub>
+      </a><br /><sup>/tmp 清理</sup>
+    </td>
   </tr>
 </table>
 
