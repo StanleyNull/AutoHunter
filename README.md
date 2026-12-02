@@ -512,7 +512,7 @@ hunt.example.com {
       <a href="https://github.com/Virst666">
         <img src="https://avatars.githubusercontent.com/u/300012399?v=4&s=128" width="72" height="72" alt="Konno_Yuuki" /><br />
         <sub><b>Konno_Yuuki</b></sub>
-      </a><br /><sup>FOFA通杀</sup>
+      </a><br /><sup>通杀策略</sup>
     </td>
   </tr>
 </table>
