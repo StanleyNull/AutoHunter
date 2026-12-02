@@ -508,6 +508,12 @@ hunt.example.com {
         <sub><b>Chu1xu4</b></sub>
       </a><br /><sup>人工深挖</sup>
     </td>
+    <td align="center" width="100">
+      <a href="https://github.com/Virst666">
+        <img src="https://avatars.githubusercontent.com/u/300012399?v=4&s=128" width="72" height="72" alt="Konno_Yuuki" /><br />
+        <sub><b>Konno_Yuuki</b></sub>
+      </a><br /><sup>通杀策略</sup>
+    </td>
   </tr>
 </table>
 
