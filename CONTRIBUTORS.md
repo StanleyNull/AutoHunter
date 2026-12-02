@@ -52,7 +52,7 @@
 | <img src="https://avatars.githubusercontent.com/u/202466719?v=4&s=64" width="40" height="40" alt="1ceS1amese" /> | [@1ceS1amese](https://github.com/1ceS1amese) | 5xx 冷却不占队列水位 [#73](https://github.com/StanleyNull/AutoHunter/issues/73) |
 | <img src="https://avatars.githubusercontent.com/u/182109760?v=4&s=64" width="40" height="40" alt="Ra1nb0w" /> | [@Ra1nb0wow](https://github.com/Ra1nb0wow) | 容器 /tmp 自动清理 [#94](https://github.com/StanleyNull/AutoHunter/pull/94) |
 | <img src="https://avatars.githubusercontent.com/u/176807716?v=4&s=64" width="40" height="40" alt="Chu1xu4" /> | [@Q3qc1n](https://github.com/Q3qc1n) | 人工深挖不受自动回炉上限限制 [#90](https://github.com/StanleyNull/AutoHunter/pull/90) |
-| <img src="https://avatars.githubusercontent.com/u/300012399?v=4&s=64" width="40" height="40" alt=Konno_Yuuki" /> | [@Virst666](https://github.com/Virst666) | 优化FOFA查询/通杀策略 |
+| <img src="https://avatars.githubusercontent.com/u/300012399?v=4&s=64" width="40" height="40" alt="Konno_Yuuki" /> | [@Konno_Yuuki](https://github.com/Virst666) | 优化FOFA查询/通杀策略 |
 
 <!-- 新贡献者请在上一行表格末尾追加，保持格式一致 -->
 
