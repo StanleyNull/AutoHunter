@@ -12,7 +12,7 @@ import app.db.session as session
 class SqliteWalTests(unittest.TestCase):
     def test_journal_size_limit_is_configured(self):
         self.assertTrue(any("journal_size_limit=268435456" in item for item in session._CONNECT_PRAGMAS))
-        self.assertTrue(any("busy_timeout=5000" in item for item in session._CONNECT_PRAGMAS))
+        self.assertTrue(any(f"busy_timeout={session._BUSY_TIMEOUT_MS}" in item for item in session._CONNECT_PRAGMAS))
 
     def test_checkpoint_mode_is_whitelisted(self):
         with self.assertRaises(ValueError):

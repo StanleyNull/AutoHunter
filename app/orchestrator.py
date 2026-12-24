@@ -2927,8 +2927,9 @@ class TaskRunner:
                 tgt.assigned_worker = ""
                 tgt.heartbeat_at = None
                 tgt.last_error = error_text[:500]
+                exhausted_label = "存储锁竞争" if self._is_db_lock_error(error_text) else "LLM 持续异常"
                 tgt.dead_reason = (
-                    f"LLM 持续异常：临时错误回队已达上限 {MAX_TRANSIENT_LLM_REQUEUE} 次，模型服务可能不稳定"
+                    f"{exhausted_label}：临时错误回队已达上限 {MAX_TRANSIENT_LLM_REQUEUE} 次"
                 )[:300]
                 self._transient_llm_requeue.pop(target_id, None)
             else:
@@ -2970,8 +2971,9 @@ class TaskRunner:
                                 f"{error_text[:120]}",
                                 level="warn", target_id=target_id, verdict="retry", findings=0)
             elif transient_llm_error:
+                reason_label = "存储锁竞争" if self._is_db_lock_error(error_text) else "临时 LLM 错误"
                 await self._log(session, "worker", "target_requeued",
-                                f"目标 {tgt.host} 因临时 LLM 错误回队列(第 "
+                                f"目标 {tgt.host} 因{reason_label}回队列(第 "
                                 f"{self._transient_llm_requeue.get(target_id, 0)}/{MAX_TRANSIENT_LLM_REQUEUE} 次): "
                                 f"{error_text[:120]}",
                                 level="warn", target_id=target_id, verdict="retry", findings=0)
@@ -3048,8 +3050,23 @@ class TaskRunner:
         }
 
     @staticmethod
+    def _is_db_lock_error(error: str) -> bool:
+        """SQLite 写锁竞争（database is locked / busy）属于瞬时基础设施故障，
+        不是目标的安全结论，不能据此把目标置为 error/dead。"""
+        text = (error or "").lower()
+        return any(k in text for k in (
+            "database is locked",
+            "database table is locked",
+            "database schema is locked",
+            "sqlite_busy",
+        ))
+
+    @staticmethod
     def _is_transient_worker_error(error: str) -> bool:
         text = (error or "").lower()
+        # 存储锁竞争与 LLM 抖动一样是临时性问题：允许目标回队重试而不是判死（Issue #84）。
+        if TaskRunner._is_db_lock_error(error):
+            return True
         if not any(k in text for k in ("llm 调用失败", "llm 请求", "llm 网络", "llm 上游", "llm 端点")):
             return False
         if TaskRunner._is_quota_error(error):
