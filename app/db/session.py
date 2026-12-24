@@ -37,12 +37,18 @@ api_engine = create_async_engine(
 )
 ApiSessionLocal = async_sessionmaker(api_engine, class_=AsyncSession, expire_on_commit=False)
 
+# SQLite 写锁等待上限（毫秒，默认 30s，可用 SQLITE_BUSY_TIMEOUT_MS 覆盖）。
+# 多任务并发时 orchestrator 写事件 + N 个 heartbeat + API 写 + worker 落库会同时争抢
+# 单写者锁，5s 在高并发/突发批量写下不够，超时抛 "database is locked" 会把正常目标误判为
+# error/dead（Issue #83 / #84）。30s 既能吸收瞬时竞争，又不会让请求无限挂起。
+_BUSY_TIMEOUT_MS = max(1000, int(os.environ.get("SQLITE_BUSY_TIMEOUT_MS", "30000")))
+
 # 每条物理连接建立时统一设置 PRAGMA（init_db 的一次性 PRAGMA 只作用于建库那条连接，
 # aiosqlite 连接池里后续每条新连接都需要重新设，否则 busy_timeout 默认为 0、
 # 一遇写锁立刻 SQLITE_BUSY）。24x7 下 orchestrator 写事件 + N 个 heartbeat +
 # API 读 + worker 落库高并发，这几项是缓解锁竞争性价比最高的优化。
 _CONNECT_PRAGMAS = (
-    "PRAGMA busy_timeout=5000;",          # 写锁最多等 5s 再报错，吸收瞬时竞争
+    f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS};",  # 写锁最多等待上限，吸收瞬时竞争
     "PRAGMA synchronous=NORMAL;",         # WAL 下安全，显著降低写延迟
     "PRAGMA foreign_keys=ON;",
     "PRAGMA cache_size=-16000;",          # 约 16MB page cache；每条连接一份，不能再开 64MB
@@ -313,9 +319,9 @@ async def checkpoint_wal(mode: str = "TRUNCATE") -> dict | None:
     import aiosqlite
 
     try:
-        conn = await aiosqlite.connect(DB_PATH, timeout=5.0)
+        conn = await aiosqlite.connect(DB_PATH, timeout=max(5.0, _BUSY_TIMEOUT_MS / 1000.0))
         try:
-            await conn.execute("PRAGMA busy_timeout=5000;")
+            await conn.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS};")
             cursor = await conn.execute(f"PRAGMA wal_checkpoint({mode});")
             row = await cursor.fetchone()
             await cursor.close()
